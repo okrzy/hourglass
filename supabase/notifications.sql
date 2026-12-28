@@ -87,7 +87,7 @@ begin
   if secret is distinct from c.secret then raise exception 'wrong secret' using errcode = '28000'; end if;
   if c.public_key is null then return jsonb_build_object('need_keys', true, 'items', '[]'::jsonb); end if;
   perform private.push_tick(clock_timestamp(), false); -- anything due this very second goes out too
-  with took as (delete from private.push_queue returning *)
+  with took as (delete from private.push_queue where id > 0 returning *) -- Supabase refuses a delete with no "where"
   select coalesce(jsonb_agg(jsonb_build_object('title', t.title, 'body', t.body, 'tag', t.tag, 'url', t.url,
       'id', d.id, 'endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth)), '[]'::jsonb)
     into items from took t join public.push_devices d on d.user_id = t.user_id;
