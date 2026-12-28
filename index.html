@@ -5,8 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hourglass</title>
 <meta name="description" content="A focus timer that tracks time toward your goals.">
-<!-- Security: this page may only run its own code and only talk to Supabase. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; base-uri 'none'; form-action 'self'; object-src 'none'">
+<!-- Privacy: keep this page out of search results and don't tell other sites where a click came from. -->
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<!-- Security: this page may only run its own code and only talk to this one Supabase project.
+     If the project in js/config.js ever changes, change it here too. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://cusozgedrqfzurhlqwqs.supabase.co wss://cusozgedrqfzurhlqwqs.supabase.co; base-uri 'none'; form-action 'self'; object-src 'none'">
 <meta name="theme-color" content="#1C1C1F">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">

@@ -159,6 +159,6 @@ export function Login() {
     setBusy(false);
     if (error) setErr(/invalid login/i.test(error.message) ? "That email and password don't match." : /fetch|network|load failed/i.test(error.message) ? "Can't reach the database. Check your internet." : error.message);
   };
-  return html`<form class="login" onSubmit=${submit}><div class="center" style="display:flex;flex-direction:column;align-items:center;gap:12px"><img src="icons/icon-192.png" width="84" height="84" alt="" style="border-radius:22px" /><h1>Hourglass</h1><p class="mute">Sign in with the login you made in Supabase</p></div>
+  return html`<form class="login" onSubmit=${submit}><div class="center" style="display:flex;flex-direction:column;align-items:center;gap:12px"><img src="icons/icon-192.png" width="84" height="84" alt="" style="border-radius:22px" /><h1>Hourglass</h1><p class="mute">Sign in to pick up where you left off</p></div>
     <div class="card pad col-gap"><label class="field">Email<input type="email" autocomplete="username" required value=${f.email} onInput=${(e) => set({ ...f, email: e.target.value })} /></label><label class="field">Password<input type="password" autocomplete="current-password" required value=${f.password} onInput=${(e) => set({ ...f, password: e.target.value })} /></label>${err && html`<span class="error" role="alert">${err}</span>`}<button type="submit" class="btn" disabled=${busy}>${busy ? 'Signing in...' : 'Sign in'}</button></div></form>`;
 }

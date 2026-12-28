@@ -1,0 +1,5 @@
+# Never upload backups of your own data or key files
+hourglass-backup*.json
+.env*
+*.key
+*.pem
