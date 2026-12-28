@@ -6,7 +6,7 @@ import { useTick, useClock, Icon, Round, Back, Sheet, Confirm, Stepper, Switch, 
 import { journeys } from './pages.js';
 import { COLORS } from './config.js';
 import { uuid, fmtLen, fmtTimer, fmtClock, fmtDate, fmtHours, level, finishDate, totals } from './util.js';
-import { alertState, askAlerts, chime, unlockSound, keepAwake } from './alerts.js';
+import { chime, unlockSound, keepAwake } from './alerts.js';
 
 const jOf = (id) => state.journeys.find((j) => j.id === id);
 const leave = () => swap('/');
@@ -135,8 +135,15 @@ export function TaskPage({ id }) {
 }
 
 // ---------------------------------------------------------------- Settings
+// The Notifications code loads the first time it's needed, so it doesn't slow down opening the app.
+const loadNotifications = () => import('./notifications.js');
+function NotificationsPage() {
+  const [mod, set] = useState(null);
+  useEffect(() => { loadNotifications().then(set, () => toast("Couldn't load this page. Check your internet.")); }, []);
+  return mod && html`<${mod.NotificationsTab} />`;
+}
 export function SettingsPage() {
-  const s = settings(), [perm, setPerm] = useState(alertState());
+  const s = settings(), tab = parse().parts[1] === 'notifications' ? 1 : 0;
   const Num = ({ k, t, step = 5, min = 5, max = 120, unit = 'm' }) => html`<div class="row"><span style="font-size:16px">${t}</span><${Stepper} label=${t} value=${s[k] + unit} less=${() => setSetting({ [k]: Math.max(min, s[k] - step) })} more=${() => setSetting({ [k]: Math.min(max, s[k] + step) })} /></div>`;
   const Flip = ({ k, t, sub }) => html`<div class="row" style="min-height:44px"><span><span style="font-size:16px">${t}</span>${sub && html`<span class="mute small" style="display:block">${sub}</span>`}</span><${Switch} label=${t} on=${s[k]} set=${(v) => { setSetting({ [k]: v }); if (k === 'sound' && v) { unlockSound(); chime(); } }} /></div>`;
   const download = () => {
@@ -144,10 +151,11 @@ export function SettingsPage() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); a.download = 'hourglass-backup.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   return html`<div class="page full"><div class="row"><h1>Settings</h1><${Round} n="x" label="Close" onClick=${() => back('/')} /></div>
+    <div class="tabs">${['General', 'Notifications'].map((t, i) => html`<button type="button" key=${t} class=${tab === i ? 'on' : ''} aria-pressed=${tab === i ? 'true' : 'false'} style=${tab === i ? { borderColor: 'var(--accent)' } : {}} onClick=${() => swap(i ? '/settings/notifications' : '/settings')}>${t}</button>`)}</div>
+    ${tab === 1 ? html`<${NotificationsPage} />` : html`
     <section class="card pad col-gap"><h2 style="font-size:18px">Timer</h2><${Flip} k="noLimit" t="No time limit" sub="Counts up until you end it" />${!s.noLimit && html`<${Num} k="focus" t="Focus" />`}<${Num} k="rest" t="Break" step=${1} min=${1} max=${60} /><${Num} k="longRest" t="Long break" /><${Num} k="longEvery" t="Long break after" step=${1} min=${2} max=${12} unit="" /></section>
-    <section class="card pad col-gap"><h2 style="font-size:18px">Alerts</h2><${Flip} k="sound" t="Sound when time is up" /><${Flip} k="awake" t="Keep the screen on" sub="Only while the timer screen is open" />
-      <div class="row" style="min-height:44px"><span><span style="font-size:16px">Pop up alerts</span><span class="mute small" style="display:block">${perm === 'granted' ? 'On for this device' : perm === 'denied' ? "Blocked. Turn them on in your device's settings." : perm === 'missing' ? 'On iPhone, add the app to your Home Screen first' : 'Shows when the app is in the background'}</span></span>${perm === 'default' && html`<button type="button" class="btn quiet" style="width:108px;flex:none;white-space:nowrap;min-height:44px;border-radius:16px" onClick=${async () => setPerm(await askAlerts())}>Turn on</button>`}</div></section>
-    <section class="card pad col-gap"><h2 style="font-size:18px">Account</h2><span class="mute" style="overflow-wrap:anywhere">Signed in as ${state.user.email}</span><button type="button" class="btn quiet" onClick=${download}>Download my data</button><button type="button" class="btn quiet" onClick=${() => { signOut(); swap('/'); }}>Sign out</button></section></div>`;
+    <section class="card pad col-gap"><h2 style="font-size:18px">Sound and screen</h2><${Flip} k="sound" t="Sound when time is up" /><${Flip} k="awake" t="Keep the screen on" sub="Only while the timer screen is open" /></section>
+    <section class="card pad col-gap"><h2 style="font-size:18px">Account</h2><span class="mute" style="overflow-wrap:anywhere">Signed in as ${state.user.email}</span><button type="button" class="btn quiet" onClick=${download}>Download my data</button><button type="button" class="btn quiet" onClick=${async () => { if (localStorage.getItem('hourglass-push')) await loadNotifications().then((m) => m.turnOff()).catch(() => {}); signOut(); swap('/'); }}>Sign out</button></section>`}</div>`;
 }
 
 // ---------------------------------------------------------------- Login

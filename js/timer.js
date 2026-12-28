@@ -68,6 +68,7 @@ function ring() {
   rang = which;
   if (Math.abs(Date.now() - d.stop) > 60000) return;
   if (settings().sound) chime();
+  if (localStorage.getItem('hourglass-push') !== 'on' || (settings().notify || {}).timer === false) return;
   const j = state.journeys.find((x) => x.id === d.journey_id);
   notify(d.kind === 'focus' ? "Time's up" : "Break's over", d.kind === 'focus' ? (j ? j.name : 'Session') + ' saved. Still working?' : 'Ready for the next one?');
 }

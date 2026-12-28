@@ -16,8 +16,11 @@ A focus timer that tracks time toward your goals. It's a web app that installs o
 | `js/chart.js` | The graphs and the numbers behind them |
 | `js/ui.js` | Icons, buttons, pop ups and page routing |
 | `js/alerts.js` | Sound, pop up alerts and keeping the screen on |
-| `sw.js` | Offline copy and background updates |
+| `js/notifications.js` | The Notifications tab and signing a device up for alerts |
+| `sw.js` | Offline copy, background updates and showing notifications |
 | `setup.sql` | Creates the database tables and privacy rules |
+| `supabase/notifications.sql` | Decides which notifications are due and when. Runs inside the database every 15 seconds |
+| `supabase/notify.ts` | Encrypts notifications and hands them to Apple, Google or Microsoft |
 
 There is no build step. Edit a file, commit it, and the live site updates.
 

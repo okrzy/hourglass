@@ -25,6 +25,8 @@ const client = new Promise((res, rej) => {
 });
 client.catch(() => {});
 
+export const api = () => client;
+
 // ---- telling the screen to redraw
 const listeners = new Set();
 export const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); };
@@ -47,20 +49,38 @@ const kv = async (mode, f) => {
   const tx = (await db).transaction('kv', mode), out = f(tx.objectStore('kv'));
   return new Promise((res, rej) => { tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error); });
 };
+// Sessions are saved in one piece per month. Finishing a session rewrites that month
+// and leaves the rest of your history alone.
+const months = (id) => IDBKeyRange.bound(id + '/sessions/', id + '/sessions/\uffff');
 const loadLocal = async (id) => {
-  const got = await kv('readonly', (s) => [...TABLES, 'meta', 'outbox'].map((k) => s.get(id + '/' + k)));
-  return Object.fromEntries([...TABLES, 'meta', 'outbox'].map((k, i) => [k, got[i].result]));
+  const names = [...TABLES, 'meta', 'outbox'];
+  const [got, keys, parts] = await kv('readonly', (s) => [names.map((k) => s.get(id + '/' + k)), s.getAllKeys(months(id)), s.getAll(months(id))]);
+  const out = Object.fromEntries(names.map((k, i) => [k, got[i].result]));
+  if (keys.result.length) { out.pieces = new Map(keys.result.map((k, i) => [k.split('/')[2], parts.result[i]])); out.sessions = parts.result.flat(); }
+  return out;
 };
 // Unsent changes are written immediately. The tables can wait for a quiet moment,
 // because anything missing from them gets rebuilt from the outbox.
 const saveOutbox = () => { const id = state.user.id; kv('readwrite', (s) => s.put(outbox, id + '/outbox')).catch(() => {}); };
-let onDisk = {}, saving = null;
+let onDisk = {}, pieces = new Map(), saving = null;
 function saveTables() {
   clearTimeout(saving); saving = null;
   if (!state.user) return;
-  const id = state.user.id, dirty = TABLES.filter((t) => onDisk[t] !== state[t]);
+  const id = state.user.id, dirty = TABLES.filter((t) => onDisk[t] !== state[t]), whole = dirty.filter((t) => t !== 'sessions'), changes = [];
+  if (dirty.includes('sessions')) {
+    const now = new Map();
+    for (const r of state.sessions) { const m = r.started_at.slice(0, 7); if (now.has(m)) now.get(m).push(r); else now.set(m, [r]); }
+    for (const [m, rows] of now) { const was = pieces.get(m); if (was && was.length === rows.length && rows.every((r, i) => r === was[i])) now.set(m, was); else changes.push([m, rows]); }
+    for (const m of pieces.keys()) if (!now.has(m)) changes.push([m, null]);
+    pieces = now;
+  }
   const meta = { cursor, loaded: state.loaded };
-  kv('readwrite', (s) => { dirty.forEach((t) => s.put(state[t], id + '/' + t)); s.put(meta, id + '/meta'); }).catch(() => {});
+  kv('readwrite', (s) => {
+    whole.forEach((t) => s.put(state[t], id + '/' + t));
+    changes.forEach(([m, rows]) => (rows ? s.put(rows, id + '/sessions/' + m) : s.delete(id + '/sessions/' + m)));
+    if (changes.length) s.delete(id + '/sessions'); // where an older version kept them
+    s.put(meta, id + '/meta');
+  }).catch(() => {});
   dirty.forEach((t) => { onDisk[t] = state[t]; });
 }
 const saveSoon = () => { if (!saving) saving = setTimeout(saveTables, 400); };
@@ -207,12 +227,13 @@ async function setUser(user) {
   if (state.ready && (state.user && state.user.id) === (user && user.id)) return;
   if (state.user) saveTables();
   state.user = user && { id: user.id, email: user.email };
-  Object.assign(state, empty(), { loaded: false, problem: null }); outbox = []; cursor = null; onDisk = {};
+  Object.assign(state, empty(), { loaded: false, problem: null }); outbox = []; cursor = null; onDisk = {}; pieces = new Map();
   if (user) {
     localStorage.setItem(REMEMBER, JSON.stringify(state.user));
     try {
       const saved = await loadLocal(user.id);
       for (const t of TABLES) if (saved[t]) state[t] = onDisk[t] = saved[t];
+      if (saved.pieces) pieces = saved.pieces; else if (saved.sessions) { delete onDisk.sessions; saveSoon(); } // move over from an older version
       if (saved.meta) { cursor = saved.meta.cursor; state.loaded = saved.meta.loaded; }
       outbox = saved.outbox || []; outbox.forEach(apply);
     } catch { /* no saved copy, download instead */ }
@@ -250,7 +271,7 @@ export async function signOut() {
   if (outbox.length) { toast("You have changes that haven't been sent yet. Get online first, then sign out."); return; }
   await (await client).auth.signOut({ scope: 'local' });
   await setUser(null);
-  kv('readwrite', (s) => [...TABLES, 'meta', 'outbox'].forEach((k) => s.delete(id + '/' + k))).catch(() => {});
+  kv('readwrite', (s) => { [...TABLES, 'meta', 'outbox'].forEach((k) => s.delete(id + '/' + k)); s.delete(months(id)); }).catch(() => {});
 }
 
 // ---- settings

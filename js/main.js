@@ -38,9 +38,12 @@ addEventListener('pointerdown', unlockSound);
 addEventListener('keydown', unlockSound);
 
 render(html`<${App} />`, document.getElementById('app'));
-start();
+start().then(() => { if (localStorage.getItem('hourglass-push')) setTimeout(() => import('./notifications.js').then((m) => m.keepFresh()), 3000); });
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
-  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data === 'updated') toast('Update downloaded. It loads next time you open the app.'); });
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data === 'updated') toast('Update downloaded. It loads next time you open the app.');
+    if (e.data && e.data.go) location.hash = '#' + e.data.go; // you tapped a notification
+  });
 }
