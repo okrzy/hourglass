@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hourglass</title>
+<meta name="description" content="A focus timer that tracks time toward your goals.">
+<!-- Security: this page may only run its own code and only talk to Supabase. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="theme-color" content="#1C1C1F">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hourglass">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="vendor/preact.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/timer.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/pages.js">
+<link rel="modulepreload" href="js/forms.js">
+<link rel="modulepreload" href="js/chart.js">
+<link rel="modulepreload" href="js/util.js">
+<link rel="modulepreload" href="js/alerts.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="preload" href="vendor/supabase.js" as="script">
+<link rel="preload" href="fonts/nunito-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+<div id="app"></div>
+<noscript>Hourglass needs JavaScript turned on.</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
