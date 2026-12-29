@@ -71,7 +71,7 @@ export async function keepFresh() {
 // ---- the tab
 const DAYS = [['M', 'Monday', 1], ['T', 'Tuesday', 2], ['W', 'Wednesday', 3], ['T', 'Thursday', 4], ['F', 'Friday', 5], ['S', 'Saturday', 6], ['S', 'Sunday', 0]];
 const Kind = ({ title, sub, on, set, children }) => html`<section class="card pad" style="display:flex;flex-direction:column;gap:14px"><div class="row" style="min-height:44px"><span><span style="font-size:16px;font-weight:500">${title}</span><span class="mute small" style="display:block">${sub}</span></span><${Switch} label=${title} on=${on} set=${set} /></div>${on && children}</section>`;
-const Time = ({ v, set, label }) => html`<label class="row"><span class="mute">Time</span><input type="time" class="time" aria-label=${label + ' time'} value=${v} onChange=${(e) => e.target.value && set(e.target.value)} /></label>`;
+const Time = ({ v, set, label }) => html`<label class="row"><span class="mute">Time</span><input type="time" class="timebox" aria-label=${label + ' time'} value=${v} onChange=${(e) => e.target.value && set(e.target.value)} /></label>`;
 const Days = ({ v, set, label }) => html`<div class="days7" role="group" aria-label=${label + ' days'}>${DAYS.map(([s, name, n]) => { const on = v.includes(n); return html`<button type="button" key=${n} aria-label=${name} aria-pressed=${on ? 'true' : 'false'} onClick=${() => set(on ? v.filter((x) => x !== n) : [...v, n].sort())}>${s}</button>`; })}</div>${!v.length && html`<span class="mute small">Pick at least one day or this one won't send.</span>`}`;
 
 export function NotificationsTab() {

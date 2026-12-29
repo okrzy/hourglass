@@ -137,7 +137,7 @@ svg { display: block; flex: none; }
 
 /* notifications */
 .days7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; } .days7 button { aspect-ratio: 1; max-height: 46px; width: 100%; border-radius: 14px; background: var(--tile); color: var(--mute); font-weight: 600; } .days7 button[aria-pressed=true] { background: var(--accent); color: var(--dark); }
-.time { width: 136px; height: 44px; padding: 0 14px; border: 1px solid var(--field); border-radius: 14px; background: var(--bg); color: var(--text); font-size: 16px; -webkit-appearance: none; appearance: none; }
+.timebox { width: 136px; height: 44px; padding: 0 14px; border: 1px solid var(--field); border-radius: 14px; background: var(--bg); color: var(--text); font-size: 16px; -webkit-appearance: none; appearance: none; }
 
 /* pop ups */
 .shade { position: fixed; inset: 0; z-index: 20; background: rgba(8,8,10,.66); display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px calc(var(--bottom) + 16px); }
