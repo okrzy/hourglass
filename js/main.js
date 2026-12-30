@@ -5,6 +5,7 @@ import { timer } from './timer.js';
 import { useStore, Icon, parse, moved } from './ui.js';
 import { Today, Habits, Day, Todo, Analytics } from './pages.js';
 import { TimerPage, LiveBar, JourneyPage, TaskPage, SettingsPage, Login } from './forms.js';
+import { fmtClock, fmtDate } from './util.js';
 import { unlockSound } from './alerts.js';
 
 const TABS = [['', 'Today', 'today'], ['habits', 'Habits', 'habits'], ['todo', 'To do', 'todo'], ['analytics', 'Analytics', 'stats']];
@@ -38,6 +39,8 @@ addEventListener('pointerdown', unlockSound);
 addEventListener('keydown', unlockSound);
 
 render(html`<${App} />`, document.getElementById('app'));
+// Setting up the first date format is slow on a phone, so do it in a quiet moment instead of on your first tap.
+setTimeout(() => { fmtClock(0); fmtDate(0, { weekday: 'short' }); fmtDate(0, { month: 'short', day: 'numeric' }); }, 1200);
 start().then(() => { if (localStorage.getItem('hourglass-push')) setTimeout(() => import('./notifications.js').then((m) => m.keepFresh()), 3000); });
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

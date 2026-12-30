@@ -74,9 +74,9 @@ function saveTables() {
     for (const m of pieces.keys()) if (!now.has(m)) changes.push([m, null]);
     pieces = now;
   }
-  const meta = { cursor, loaded: state.loaded };
+  const meta = { cursor, loaded: state.loaded }, rows = whole.map((t) => state[t]); // picked now, since logging out empties them
   kv('readwrite', (s) => {
-    whole.forEach((t) => s.put(state[t], id + '/' + t));
+    whole.forEach((t, i) => s.put(rows[i], id + '/' + t));
     changes.forEach(([m, rows]) => (rows ? s.put(rows, id + '/sessions/' + m) : s.delete(id + '/sessions/' + m)));
     if (changes.length) s.delete(id + '/sessions'); // where an older version kept them
     s.put(meta, id + '/meta');
@@ -223,8 +223,19 @@ async function listen() {
 
 // ---- logging in and out
 const REMEMBER = 'hourglass-user'; // just the id and email, so the app can open before Supabase answers
-async function setUser(user) {
-  if (state.ready && (state.user && state.user.id) === (user && user.id)) return;
+// The login check and Supabase's own login message can both land here at the same moment.
+// The second one waits for the first instead of loading again over the top of it.
+let entering = null;
+function setUser(user) {
+  const id = user ? user.id : null;
+  if (entering && entering.id === id) return entering.done;
+  if (!entering && state.ready && (state.user ? state.user.id : null) === id) return Promise.resolve();
+  const mine = { id };
+  entering = mine;
+  mine.done = enter(user, () => entering === mine).finally(() => { if (entering === mine) entering = null; });
+  return mine.done;
+}
+async function enter(user, current) {
   if (state.user) saveTables();
   state.user = user && { id: user.id, email: user.email };
   Object.assign(state, empty(), { loaded: false, problem: null }); outbox = []; cursor = null; onDisk = {}; pieces = new Map();
@@ -232,6 +243,7 @@ async function setUser(user) {
     localStorage.setItem(REMEMBER, JSON.stringify(state.user));
     try {
       const saved = await loadLocal(user.id);
+      if (!current()) return; // someone else logged in, or you logged out, while this was loading
       for (const t of TABLES) if (saved[t]) state[t] = onDisk[t] = saved[t];
       if (saved.pieces) pieces = saved.pieces; else if (saved.sessions) { delete onDisk.sessions; saveSoon(); } // move over from an older version
       if (saved.meta) { cursor = saved.meta.cursor; state.loaded = saved.meta.loaded; }

@@ -9,12 +9,18 @@ import { COLORS } from './config.js';
 export function useStore() { const [, f] = useState(0); useLayoutEffect(() => subscribe(() => f((n) => n + 1)), []); return state; }
 export function useClock() { const [, f] = useState(0); useLayoutEffect(() => onTick(() => f((n) => n + 1)), []); }
 export function useTick(ms, on = true) { const [, f] = useState(0); useEffect(() => { if (!on) return; const t = setInterval(() => f((n) => n + 1), ms); return () => clearInterval(t); }, [ms, on]); }
-export function useWidth() {
-  const ref = useRef(null), [w, set] = useState(0);
+// True on wide screens. Same width as the desktop part of app.css. Phones skip building what they'd only hide.
+const wide = matchMedia('(min-width: 1000px)');
+export function useDesk() { const [on, set] = useState(wide.matches); useLayoutEffect(() => { const f = () => set(wide.matches); f(); wide.addEventListener('change', f); return () => wide.removeEventListener('change', f); }, []); return on; }
+// The width something had last time is the best first guess, so charts draw once instead of twice.
+const widths = new Map();
+export function useWidth(name) {
+  const ref = useRef(null), key = name + innerWidth, [w, set] = useState(() => widths.get(key) || 0);
   useLayoutEffect(() => {
     if (!ref.current) return;
-    set(ref.current.clientWidth);
-    const o = new ResizeObserver(() => ref.current && set(ref.current.clientWidth));
+    const read = () => { if (ref.current) { const n = ref.current.clientWidth; widths.set(name + innerWidth, n); set(n); } };
+    read();
+    const o = new ResizeObserver(read);
     o.observe(ref.current);
     return () => o.disconnect();
   }, []);

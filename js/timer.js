@@ -9,7 +9,7 @@
 //   since  when the current stretch started, empty when stopped
 //   start  when the whole session started
 //   stop   when it ended
-import { state, put, del, settings, subscribe } from './store.js';
+import { state, put, del, settings, setSetting, subscribe } from './store.js';
 import { uuid, fmtTimer } from './util.js';
 import { chime, notify } from './alerts.js';
 
@@ -21,9 +21,20 @@ export const elapsed = (d, now = Date.now()) => {
   return d.plan ? Math.min(d.plan, e) : e;
 };
 
+// A journey can have its own focus length. Without one it uses the length in Settings.
+// They're kept with your settings as { journey id: minutes }.
+export const ownLength = (jid) => (settings().lengths || {})[jid] || null;
+export function setLength(jid, minutes) {
+  if (ownLength(jid) === (minutes || null)) return;
+  const lengths = { ...settings().lengths };
+  if (minutes) lengths[jid] = minutes; else delete lengths[jid];
+  setSetting({ lengths });
+}
+export const focusLength = (jid) => ownLength(jid) || settings().focus;
+
 export function startFocus(journey_id, extra = {}) {
-  const old = timer(), s = settings(), now = Date.now();
-  set({ kind: 'focus', phase: 'run', sid: uuid(), journey_id, sub: null, task: null, plan: s.noLimit ? 0 : s.focus * 60, acc: 0, since: now, start: now, stop: null, count: old ? old.count || 0 : 0, saved: false, ...extra });
+  const old = timer(), now = Date.now();
+  set({ kind: 'focus', phase: 'run', sid: uuid(), journey_id, sub: null, task: null, plan: settings().noLimit && !ownLength(journey_id) ? 0 : focusLength(journey_id) * 60, acc: 0, since: now, start: now, stop: null, count: old ? old.count || 0 : 0, saved: false, ...extra });
 }
 export function startBreak() {
   const d = timer(), s = settings(), now = Date.now(), long = isLong(d);
@@ -41,7 +52,7 @@ function saveSession(d) {
   const old = state.sessions.find((s) => s.id === d.sid);
   const seconds = Math.min(86400, Math.round(d.acc));
   const stop = Math.max(d.stop, d.start + seconds * 1000);
-  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: d.sub || null, task_id: d.task || null, started_at: new Date(d.start).toISOString(), ended_at: new Date(stop).toISOString(), seconds, note: old ? old.note : '', created_at: old ? old.created_at : new Date().toISOString() });
+  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: d.sub || null, task_id: d.task || null, started_at: new Date(d.start).toISOString(), ended_at: new Date(stop).toISOString(), seconds, note: old ? old.note : d.note || '', created_at: old ? old.created_at : new Date().toISOString() });
 }
 
 // Called once a second. When time runs out the session is saved right then,
@@ -75,9 +86,9 @@ function ring() {
 
 // ---- answers to "time's up"
 export function keepGoing() {
-  const d = timer(), s = settings();
+  const d = timer();
   const left = d.phase === 'review' && d.plan && d.acc < d.plan;
-  set({ ...d, phase: 'run', since: Date.now(), stop: null, plan: !d.plan ? 0 : left ? d.plan : Math.round(d.acc) + s.focus * 60 });
+  set({ ...d, phase: 'run', since: Date.now(), stop: null, plan: !d.plan ? 0 : left ? d.plan : Math.round(d.acc) + focusLength(d.journey_id) * 60 });
 }
 // Adds time you forgot to track. It never pushes the end past right now.
 // If it would, the start moves earlier instead.
@@ -85,6 +96,13 @@ export function addTime(sec) {
   const d = timer(), acc = d.acc + sec, stop = Math.min(Date.now(), d.stop + sec * 1000);
   const next = { ...d, acc, plan: d.plan ? Math.max(d.plan, acc) : 0, stop, start: Math.min(d.start, stop - acc * 1000) };
   saveSession(next); set(next);
+}
+// The note on the end screen. It goes on the session once that's saved, and waits with the timer until then.
+export const noteOf = (d) => { const s = state.sessions.find((x) => x.id === d.sid); return (s ? s.note : d.note) || ''; };
+export function setNote(sid, note) {
+  if (state.sessions.some((s) => s.id === sid)) { if (noteOf({ sid }) !== note) put('sessions', { id: sid, note }); return; }
+  const d = timer();
+  if (d && d.sid === sid && (d.note || '') !== note) set({ ...d, note });
 }
 export function save() { const d = timer(); saveSession(d); clear(); }
 export function throwOut() { const d = timer(); if (state.sessions.some((s) => s.id === d.sid)) del('sessions', d.sid); clear(); }

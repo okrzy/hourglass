@@ -8,7 +8,7 @@ A focus timer that tracks time toward your goals. It's a web app that installs o
 | --- | --- |
 | `index.html` | The page everything loads into |
 | `app.css` | All colors, sizes and layout |
-| `js/config.js` | Settings you might want to change: colors, default timer lengths, leveling |
+| `js/config.js` | Settings you might want to change: colors, default timer lengths, the quick picks for a journey, leveling |
 | `js/store.js` | Saves data on the device, sends changes to Supabase and catches up with other devices |
 | `js/timer.js` | The timer. It does the math from the clock, so it stays right when the phone sleeps |
 | `js/pages.js` | Today, Habits, single day, To do and Analytics |

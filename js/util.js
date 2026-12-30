@@ -57,8 +57,8 @@ export function totals(sessions) {
   for (const s of sessions) {
     const k = dayOf(s);
     let d = t.days.get(k);
-    if (!d) t.days.set(k, (d = { all: 0 }));
-    d.all += s.seconds;
+    if (!d) t.days.set(k, (d = { all: 0, rows: [] }));
+    d.all += s.seconds; d.rows.push(s);
     d[s.journey_id] = (d[s.journey_id] || 0) + s.seconds;
     t.journeys.set(s.journey_id, (t.journeys.get(s.journey_id) || 0) + s.seconds);
     if (!t.first || k < t.first) t.first = k;
@@ -66,6 +66,28 @@ export function totals(sessions) {
   cache.set(sessions, t);
   return t;
 }
+// Where the time went between two day keys: per journey, or per sub journey and task inside one.
+const splits = new WeakMap();
+export function split(sessions, from, to, jid) {
+  let m = splits.get(sessions);
+  if (!m) splits.set(sessions, (m = new Map()));
+  const key = from + to + jid, had = m.get(key);
+  if (had) return had;
+  const out = { all: 0, journeys: new Map(), subs: new Map(), tasks: new Map() }, add = (map, id, n) => map.set(id, (map.get(id) || 0) + n);
+  for (const [k, d] of totals(sessions).days) {
+    if (k < from || k > to || (jid && !d[jid])) continue;
+    for (const s of d.rows) {
+      if (jid && s.journey_id !== jid) continue;
+      out.all += s.seconds;
+      if (!jid) { add(out.journeys, s.journey_id, s.seconds); continue; }
+      add(out.subs, s.sub_journey_id || null, s.seconds);
+      add(out.tasks, s.task_id || null, s.seconds);
+    }
+  }
+  m.set(key, out);
+  return out;
+}
+export const dayRows = (sessions, key) => (totals(sessions).days.get(key) || { rows: [] }).rows;
 export const daySeconds = (sessions, key, jid) => (totals(sessions).days.get(key) || {})[jid || 'all'] || 0;
 export function weekSeconds(sessions, jid, from = monday(today())) {
   let n = 0;

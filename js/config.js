@@ -16,6 +16,10 @@ export const DEFAULTS = {
   awake: true
 };
 
+// The quick picks for a journey's own focus length, in minutes, and the longest you can type.
+export const QUICK_LENGTHS = [10, 25, 45];
+export const MAX_LENGTH = 240;
+
 // Leveling: hours per level, and how many minutes a finished task is worth.
 export const HOURS_PER_LEVEL = 10;
 export const TASK_XP_MINUTES = 10;
