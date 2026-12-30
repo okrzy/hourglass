@@ -27,10 +27,21 @@ client.catch(() => {});
 
 export const api = () => client;
 
+// ---- the right time. If this device's clock is off by more than a couple of seconds, the
+// timer goes by the database's clock instead, so a session is the same length on every device.
+let skew = 0;
+export const now = () => Date.now() + skew;
+// False from the moment the app opens or comes back on screen until it has heard from the
+// database. Until then another device may have changed things this one doesn't know about.
+let fresh = false;
+export const upToDate = () => fresh;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fresh = false; });
+
 // ---- telling the screen to redraw
 const listeners = new Set();
 export const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); };
 const changed = () => [...listeners].forEach((f) => f());
+export const redraw = changed;
 export function toast(text) {
   state.toast = text; changed();
   clearTimeout(toast.t);
@@ -119,7 +130,7 @@ function applyDel(t, id) {
 const idOf = (e) => (e.row ? e.row.id : e.id);
 const apply = (e) => (e.op === 'put' ? applyPut(e.t, e.row) : applyDel(e.t, e.id));
 const send = (e) => {
-  apply(e); outbox.push(e);
+  apply(e); if (guard) e.guard = guard; outbox.push(e);
   if (touched) touched.add(e.t + idOf(e));
   saveOutbox(); saveSoon(); changed(); flush();
 };
@@ -129,6 +140,53 @@ export function put(t, row) {
   send({ t, op: 'put', row: next });
 }
 export const del = (t, id) => send({ t, op: 'del', id });
+
+// ---- when a timer runs out by itself
+// Another device may have ended, paused or replaced that timer while this one was asleep or
+// offline. So these changes remember the timer they came from, and only go to the database if
+// it still has that exact timer running. If not, the other device wins.
+let guard = null;
+export function onlyIf(d, f) { guard = d; try { f(); } finally { guard = null; } }
+const SAME = ['kind', 'phase', 'sid', 'journey_id', 'sub', 'task', 'note', 'plan', 'acc', 'since', 'start'];
+const sameTimer = (a, b) => !!a && SAME.every((k) => (a[k] || null) === (b[k] || null));
+// Gives true to go ahead, or takes back what this device did and gives false.
+async function stillRunning(sb, e, who) {
+  const d = e.guard, uid = state.user.id, one = await sb.from('timer').select('*').eq('id', uid).retry(false);
+  if (one.error) throw one.error;
+  if (sameTimer((one.data[0] || {}).data, d)) return true;
+  const saved = d.sid ? await sb.from('sessions').select('*').eq('id', d.sid).retry(false) : { data: [] };
+  if (saved.error) throw saved.error;
+  if (!state.user || state.user.id !== who) return false;
+  // Later changes to that same timer or session go too, up to where a different timer was started here.
+  let on = true, note = '', moved = false;
+  outbox = outbox.filter((x) => {
+    if (x.t === 'sessions' && d.sid && idOf(x) === d.sid) { if (x.row) note = x.row.note || ''; return false; }
+    if (x.t !== 'timer') return true;
+    const its = x.row.data;
+    if (on && its && (its.sid !== d.sid || its.start !== d.start && !d.sid)) { on = false; moved = true; }
+    return !on;
+  });
+  const theirs = saved.data[0];
+  if (theirs) applyPut('sessions', theirs); else if (d.sid) applyDel('sessions', d.sid);
+  if (!moved) applyPut('timer', one.data[0] || { id: uid, user_id: uid, data: null });
+  saveOutbox(); saveSoon(); changed();
+  if (theirs && note && !theirs.note) put('sessions', { id: d.sid, note }); // keep words typed here
+  return false;
+}
+
+// If a change points at something that was deleted, the database refuses all of it.
+// This lets go of the deleted thing so the rest still gets saved.
+const LINKS = { sessions: { tasks: 'task_id', sub_journeys: 'sub_journey_id' }, tasks: { journeys: 'journey_id' } };
+function unlink(e, error) {
+  if (error.code !== '23503' || !e.row) return false;
+  const gone = (/table "(\w+)"/.exec(error.details || '') || [])[1], col = (LINKS[e.t] || {})[gone];
+  if (!col || !e.row[col]) return false;
+  const id = e.row[col];
+  for (const x of outbox) if (x.t === e.t && x.row && x.row[col] === id) x.row = { ...x.row, [col]: null };
+  if (state[e.t].some((r) => r[col] === id)) state[e.t] = state[e.t].map((r) => (r[col] === id ? { ...r, [col]: null } : r));
+  saveOutbox(); saveSoon(); changed();
+  return true;
+}
 
 // ---- sending changes to Supabase
 const notSetUp = (e) => ['PGRST202', 'PGRST205', '42P01', '42883'].includes(e.code) || /permission denied for (table|function)|Could not find the (table|function)/i.test(e.message || '');
@@ -142,9 +200,11 @@ export function flush() {
       let error;
       try {
         const sb = await client;
+        if (e.guard && !(await stillRunning(sb, e, who))) { if (!state.user || state.user.id !== who) return false; good(); continue; }
         ({ error } = e.op === 'put' ? await sb.from(e.t).upsert(e.row) : await sb.from(e.t).delete().eq('id', e.id));
       } catch (x) { error = x; }
       if (!state.user || state.user.id !== who) return false;
+      if (error && unlink(e, error)) continue;
       if (error && !rejected(error)) { fail(error); return false; }
       if (error) { console.error('Supabase turned down a change', e, error); toast("One change couldn't be saved. " + error.message); cursor = null; }
       outbox.shift(); saveOutbox(); good();
@@ -168,8 +228,11 @@ export const waiting = () => outbox.length;
 // device while this one was closed, so it downloads a fresh copy.
 async function pull(since) {
   const from = since ? new Date(Date.parse(since) - 120000).toISOString() : null; // a little overlap so nothing slips through
-  const { data, error } = await (await client).rpc('changes', { since: from });
+  const sb = await client, t0 = Date.now();
+  const { data, error } = await sb.rpc('changes', { since: from });
   if (error) throw error;
+  const t1 = Date.now(), off = Date.parse(data.now) - (t0 + t1) / 2;
+  skew = Math.abs(off) > 2000 + (t1 - t0) / 2 ? Math.round(off) : 0; // the second part is how wrong a slow answer could make this
   return data;
 }
 export function sync() {
@@ -200,7 +263,7 @@ export function sync() {
         cursor = got.now;
         if (!full && off && !outbox.length && !touched.size) continue;
         if (!state.loaded) { state.loaded = true; news = true; }
-        good(); saveSoon(); if (news) changed();
+        fresh = true; good(); saveSoon(); if (news) changed();
         return;
       }
     } catch (error) { fail(error); }
@@ -277,10 +340,11 @@ export async function start() {
   if (state.user) { sync(); listen(); } else await setUser(null);
 }
 export const signIn = async (email, password) => (await client).auth.signInWithPassword({ email, password });
-export async function signOut() {
+export async function signOut(before) {
   const id = state.user.id;
   await flush();
   if (outbox.length) { toast("You have changes that haven't been sent yet. Get online first, then sign out."); return; }
+  if (before) await before();
   await (await client).auth.signOut({ scope: 'local' });
   await setUser(null);
   kv('readwrite', (s) => { [...TABLES, 'meta', 'outbox'].forEach((k) => s.delete(id + '/' + k)); s.delete(months(id)); }).catch(() => {});

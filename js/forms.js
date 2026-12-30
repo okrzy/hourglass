@@ -1,6 +1,6 @@
 // The timer screen, plus the pages where you add or change things.
 import { html, useState, useEffect, useRef } from '../vendor/preact.js';
-import { state, put, del, settings, setSetting, signIn, signOut, sync, toast } from './store.js';
+import { state, put, del, settings, setSetting, signIn, signOut, sync, toast, now } from './store.js';
 import * as T from './timer.js';
 import { useTick, useClock, Icon, Round, Back, Sheet, Confirm, Stepper, Switch, JOURNEY_ICONS, colorOf, ink, back, go, swap, parse } from './ui.js';
 import { journeys } from './pages.js';
@@ -74,7 +74,7 @@ function useNote(d) {
 function Review({ d }) {
   const j = jOf(d.journey_id), over = d.phase === 'done', [ask, setAsk] = useState(false), [full, setFull] = useState(false);
   useTick(15000);
-  const late = Math.floor((Date.now() - d.stop) / 60000) * 60, task = state.tasks.find((t) => t.id === d.task), color = ink(j), dark = colorOf(j).heat[1], s = settings(), [note, noted] = useNote(d);
+  const late = Math.floor((now() - d.stop) / 60000) * 60, task = state.tasks.find((t) => t.id === d.task), color = ink(j), dark = colorOf(j).heat[1], s = settings(), [note, noted] = useNote(d);
   const left = !over && d.plan && d.acc < d.plan ? Math.ceil((d.plan - d.acc) / 60) : 0, long = T.isLong(d);
   const again = noted(T.keepGoing);
   const finish = noted(() => { if (over) T.clear(); else T.save(); leave(); });
@@ -111,13 +111,13 @@ export function LiveBar() {
 export function JourneyPage({ id }) {
   const old = jOf(id);
   const [f, set] = useState(() => ({ name: '', icon: 'book', color: Object.keys(COLORS).find((c) => !state.journeys.some((j) => j.color === c)) || 'blue', weekly_minutes: 180, target_minutes: null, ...old }));
-  const [subs, setSubs] = useState(() => state.sub_journeys.filter((s) => s.journey_id === id)), [name, setName] = useState(''), [ask, setAsk] = useState(false);
+  const [newId] = useState(uuid), [subs, setSubs] = useState(() => state.sub_journeys.filter((s) => s.journey_id === id)), [name, setName] = useState(''), [ask, setAsk] = useState(false);
   // Your own focus length: a quick pick, or whatever is typed in the box. Empty means use Settings.
   const [len, setLen] = useState(() => String((old && T.ownLength(id)) || '')), [typed, setTyped] = useState(() => !!len && !QUICK_LENGTHS.includes(+len)), badLen = !!len && (+len < 1 || +len > MAX_LENGTH), s = settings();
   const up = (p) => set({ ...f, ...p }), tint = COLORS[f.color].ink, addSub = () => { const n = name.trim(); if (n) { setSubs([...subs, { id: uuid(), name: n, fresh: true }]); setName(''); } };
   const save = (e) => {
     e.preventDefault(); if (!f.name.trim() || badLen) return;
-    const jid = old ? old.id : uuid(), now = new Date().toISOString();
+    const jid = old ? old.id : newId, now = new Date().toISOString();
     put('journeys', { id: jid, name: f.name.trim(), icon: f.icon, color: f.color, weekly_minutes: f.weekly_minutes, target_minutes: f.target_minutes || null, position: old ? old.position : Math.max(-1, ...state.journeys.map((j) => j.position)) + 1, created_at: old ? old.created_at : now });
     T.setLength(jid, +len || null);
     const list = name.trim() ? [...subs, { id: uuid(), name: name.trim(), fresh: true }] : subs;
@@ -147,8 +147,8 @@ export function JourneyPage({ id }) {
 export function TaskPage({ id }) {
   const old = state.tasks.find((t) => t.id === id), list = journeys();
   const [f, set] = useState(() => old ? { title: old.title, note: old.note, j: old.journey_id } : { title: '', note: '', j: parse().q.get('j') || (list[0] ? list[0].id : null) }), [ask, setAsk] = useState(false);
-  const j = jOf(f.j), up = (p) => set({ ...f, ...p }), ok = !!f.title.trim();
-  const save = () => { const tid = old ? old.id : uuid(); put('tasks', { id: tid, title: f.title.trim(), note: f.note.trim(), journey_id: j ? j.id : null, done_at: old ? old.done_at : null, created_at: old ? old.created_at : new Date().toISOString() }); return tid; };
+  const [newId] = useState(uuid), j = jOf(f.j), up = (p) => set({ ...f, ...p }), ok = !!f.title.trim();
+  const save = () => { const tid = old ? old.id : newId; put('tasks', { id: tid, title: f.title.trim(), note: f.note.trim(), journey_id: j ? j.id : null, done_at: old ? old.done_at : null, created_at: old ? old.created_at : new Date().toISOString() }); return tid; };
   const run = () => { const d = T.timer(), tid = save(); if (d && d.kind === 'focus' && d.phase !== 'done') { toast('Task saved. Finish the timer you have going first.'); back('/todo'); return; } T.startFocus(j.id, { task: tid }); swap('/timer'); };
   return html`<form class="page full" onSubmit=${(e) => { e.preventDefault(); if (ok) { save(); back('/todo'); } }}><div class="row"><h1>${old ? 'Edit task' : 'New task'}</h1><${Round} n="x" label="Close" onClick=${() => back('/todo')} /></div>
     <div class="card pad"><label class="field">What needs to get done?<input type="text" maxlength="200" required value=${f.title} onInput=${(e) => up({ title: e.target.value })} /></label></div>
@@ -178,10 +178,10 @@ export function SettingsPage() {
   };
   return html`<div class="page full"><div class="row"><h1>Settings</h1><${Round} n="x" label="Close" onClick=${() => back('/')} /></div>
     <div class="tabs">${['General', 'Notifications'].map((t, i) => html`<button type="button" key=${t} class=${tab === i ? 'on' : ''} aria-pressed=${tab === i ? 'true' : 'false'} style=${tab === i ? { borderColor: 'var(--accent)' } : {}} onClick=${() => swap(i ? '/settings/notifications' : '/settings')}>${t}</button>`)}</div>
-    ${tab === 1 ? html`<${NotificationsPage} />` : html`
+    ${!state.loaded ? html`<div class="card pad mute">${state.online && !state.problem ? 'Loading your settings...' : 'Your settings will show up once the app can reach the database.'}</div>` : tab === 1 ? html`<${NotificationsPage} />` : html`
     <section class="card pad col-gap"><h2 style="font-size:18px">Timer</h2><${Flip} k="noLimit" t="No time limit" sub="Counts up until you end it" />${!s.noLimit && html`<${Num} k="focus" t="Focus" />`}<${Num} k="rest" t="Break" step=${1} min=${1} max=${60} /><${Num} k="longRest" t="Long break" /><${Num} k="longEvery" t="Long break after" step=${1} min=${2} max=${12} unit="" /></section>
-    <section class="card pad col-gap"><h2 style="font-size:18px">Sound and screen</h2><${Flip} k="sound" t="Sound when time is up" /><${Flip} k="awake" t="Keep the screen on" sub="Only while the timer screen is open" /></section>
-    <section class="card pad col-gap"><h2 style="font-size:18px">Account</h2><span class="mute" style="overflow-wrap:anywhere">Signed in as ${state.user.email}</span><button type="button" class="btn quiet" onClick=${download}>Download my data</button><button type="button" class="btn quiet" onClick=${async () => { if (localStorage.getItem('hourglass-push')) await loadNotifications().then((m) => m.turnOff()).catch(() => {}); signOut(); swap('/'); }}>Sign out</button></section>`}</div>`;
+    <section class="card pad col-gap"><h2 style="font-size:18px">Sound and screen</h2><${Flip} k="sound" t="Sound when time is up" /><${Flip} k="awake" t="Keep the screen on" sub="Only while the timer screen is open" /></section>`}
+    ${(!state.loaded || tab === 0) && html`<section class="card pad col-gap"><h2 style="font-size:18px">Account</h2><span class="mute" style="overflow-wrap:anywhere">Signed in as ${state.user.email}</span><button type="button" class="btn quiet" onClick=${download}>Download my data</button><button type="button" class="btn quiet" onClick=${async () => { await signOut(() => localStorage.getItem('hourglass-push') && loadNotifications().then((m) => m.turnOff()).catch(() => {})); swap('/'); }}>Sign out</button></section>`}</div>`;
 }
 
 // ---------------------------------------------------------------- Login

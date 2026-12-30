@@ -1,11 +1,11 @@
 // Starts the app and picks which page to show.
 import { html, render, useState, useLayoutEffect, useRef } from '../vendor/preact.js';
-import { state, start, toast } from './store.js';
+import { state, start, toast, redraw } from './store.js';
 import { timer } from './timer.js';
 import { useStore, Icon, parse, moved } from './ui.js';
 import { Today, Habits, Day, Todo, Analytics } from './pages.js';
 import { TimerPage, LiveBar, JourneyPage, TaskPage, SettingsPage, Login } from './forms.js';
-import { fmtClock, fmtDate } from './util.js';
+import { fmtClock, fmtDate, dayKey, addDays, today } from './util.js';
 import { unlockSound } from './alerts.js';
 
 const TABS = [['', 'Today', 'today'], ['habits', 'Habits', 'habits'], ['todo', 'To do', 'todo'], ['analytics', 'Analytics', 'stats']];
@@ -34,6 +34,18 @@ function App() {
   const form = ['journey', 'task', 'settings'].includes(page) && !missing;
   return html`<div class=${'shell' + (timer() && !form ? ' haslive' : '')}><nav class=${'nav' + (form ? ' desk' : '')} aria-label="Main"><div class="brand">Hourglass</div>${TABS.map(([k, t, i]) => html`<a key=${k} href=${'#/' + k} class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null}><${Icon} n=${i} />${t}</a>`)}</nav><main>${body}</main></div>${!form && html`<${LiveBar} />`}${note}`;
 }
+
+// Today, streaks and grids depend on the date, so draw them again when a new day starts,
+// even if the app was left open or in the background all night.
+let day = dayKey(new Date()), midnight = null;
+function newDay() {
+  clearTimeout(midnight);
+  midnight = setTimeout(newDay, addDays(today(), 1) - Date.now() + 500);
+  const k = dayKey(new Date());
+  if (k !== day) { day = k; redraw(); }
+}
+newDay();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) newDay(); });
 
 addEventListener('pointerdown', unlockSound);
 addEventListener('keydown', unlockSound);

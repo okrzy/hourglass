@@ -30,11 +30,12 @@ export function useWidth(name) {
 // ---- pages live after the # in the address, like #/habits
 // The trail lets Back return to the same spot on the page you came from.
 const trail = [location.hash], spots = new Map();
-let swapping = false;
+let swapping = false, leaving = 0;
 history.scrollRestoration = 'manual';
 // Runs on every page change. Returns how far down the new page should be scrolled.
 export function moved(oldURL) {
   const from = new URL(oldURL).hash, to = location.hash;
+  leaving = 0;
   spots.set(from, scrollY);
   if (swapping) { swapping = false; trail[trail.length - 1] = to; return 0; }
   if (trail.length > 1 && trail[trail.length - 2] === to) { trail.pop(); return spots.get(to) || 0; }
@@ -46,7 +47,8 @@ export const parse = () => {
 };
 export const go = (path) => { location.hash = '#' + path; };
 export const swap = (path) => { if (location.hash !== '#' + path) { swapping = true; location.replace('#' + path); } };
-export const back = (fallback = '/') => { if (trail.length > 1) history.back(); else swap(fallback); };
+// A fast double tap would go back twice and leave the app, so the second one is ignored.
+export const back = (fallback = '/') => { if (Date.now() - leaving < 800) return; leaving = Date.now(); if (trail.length > 1) history.back(); else swap(fallback); };
 
 // ---- icons
 const P = {

@@ -143,10 +143,11 @@ begin
   return found;
 end $$;
 
--- Was there a session on this day?
-create or replace function private.did(who uuid, d date, zone text) returns boolean
+-- Was there a session on this day? "also" is the day of a finished timer that isn't saved yet.
+drop function if exists private.did(uuid, date, text);
+create or replace function private.did(who uuid, d date, zone text, also date) returns boolean
 language sql stable set search_path = '' as $$
-  select exists (select 1 from public.sessions s where s.user_id = who and s.seconds > 0
+  select coalesce(d = also, false) or exists (select 1 from public.sessions s where s.user_id = who and s.seconds > 0
     and s.started_at >= d::timestamp at time zone zone and s.started_at < (d + 1)::timestamp at time zone zone)
 $$;
 
@@ -159,6 +160,7 @@ declare
   stop numeric; key text; what text; running boolean;
   k text; r jsonb; t numeric; near text[]; due text[]; 
   run_days int; shorts text[]; first_short text; short_count int; lines text[]; ttl text; msg text; busy boolean;
+  extra_day date; extra_journey text; extra_seconds numeric;
 begin
   for p in select s.user_id, s.data -> 'notify' as n from public.settings s
            where s.data ? 'notify' and exists (select 1 from public.push_devices d where d.user_id = s.user_id)
@@ -170,7 +172,7 @@ begin
 
       -- ---- the timer
       select x.data into tm from public.timer x where x.id = p.user_id;
-      running := false;
+      running := false; stop := null; extra_day := null; extra_journey := null; extra_seconds := 0;
       if tm is not null and jsonb_typeof(tm) = 'object' then
         stop := case when tm ->> 'phase' = 'done' then (tm ->> 'stop')::numeric
                      when tm ->> 'phase' = 'run' and (tm ->> 'plan')::numeric > 0
@@ -196,7 +198,25 @@ begin
           end if;
         end if;
       end if;
-      if running then continue; end if; -- never interrupt someone who is already focusing
+      if running then
+        -- Never interrupt someone who is already focusing. Remember what came due, so it can
+        -- still go out after. Not "time to study", since that's what they're doing.
+        foreach k in array array['streak', 'goal'] loop
+          r := n -> k;
+          if r is null or not coalesce((r ->> 'on')::boolean, false) then continue; end if;
+          if k <> 'streak' and not coalesce(r -> 'days' @> to_jsonb(extract(dow from this_day)::int), false) then continue; end if;
+          t := extract(epoch from (r ->> 'time')::time) / 60;
+          if t <= mins and t > mins - 30 then perform private.once(p.user_id, 'held:' || k, this_day); end if;
+        end loop;
+        continue;
+      end if;
+      -- A timer that ran out with every device asleep gets saved when the app opens next.
+      -- The time is already earned, so count it now.
+      if tm ->> 'kind' = 'focus' and tm ->> 'phase' = 'run' and stop <= at_ms then
+        extra_day := (to_timestamp((tm ->> 'start')::numeric / 1000) at time zone zone)::date;
+        extra_journey := tm ->> 'journey_id';
+        extra_seconds := (tm ->> 'plan')::numeric - coalesce((select s.seconds from public.sessions s where s.user_id = p.user_id and s.id::text = tm ->> 'sid'), 0);
+      end if;
 
       -- ---- reminders. "due" are the ones whose time just came. "near" also has the ones
       -- coming up in the next 3 hours, so they can be grouped into one.
@@ -206,7 +226,8 @@ begin
         if r is null or not coalesce((r ->> 'on')::boolean, false) then continue; end if;
         if k <> 'streak' and not coalesce(r -> 'days' @> to_jsonb(extract(dow from this_day)::int), false) then continue; end if;
         t := extract(epoch from (r ->> 'time')::time) / 60;
-        if t <= mins - 30 or t > mins + 180 then continue; end if;
+        if t > mins + 180 or (t <= mins - 30 and not exists (select 1 from private.push_log l
+          where l.user_id = p.user_id and l.kind = 'held:' || k and l.day = this_day)) then continue; end if;
         if exists (select 1 from private.push_log l where l.user_id = p.user_id and l.kind = k and l.day = this_day) then continue; end if;
         near := near || k;
         if t <= mins then due := due || k; end if;
@@ -217,8 +238,8 @@ begin
       if 'streak' = any (near) then
         -- Walk back one day at a time and stop at the first empty one, instead of reading everything.
         run_days := 0;
-        if not private.did(p.user_id, this_day, zone) then
-          while private.did(p.user_id, this_day - 1 - run_days, zone) loop run_days := run_days + 1; end loop;
+        if not private.did(p.user_id, this_day, zone, extra_day) then
+          while private.did(p.user_id, this_day - 1 - run_days, zone, extra_day) loop run_days := run_days + 1; end loop;
         end if;
         if run_days < 2 then
           near := array_remove(near, 'streak'); due := array_remove(due, 'streak');
@@ -229,7 +250,8 @@ begin
              min(private.len(z.short) || '|' || z.name) filter (where z.rn = 1)
         into shorts, short_count, first_short
         from (select y.*, row_number() over (order by y.short, y.name) as rn from (
-          select j.name, j.weekly_minutes - coalesce(sum(s.seconds), 0) / 60.0 as short
+          select j.name, j.weekly_minutes - (coalesce(sum(s.seconds), 0)
+            + case when j.id::text = extra_journey and extra_day >= date_trunc('week', this_day::timestamp)::date then extra_seconds else 0 end) / 60.0 as short
           from public.journeys j left join public.sessions s on s.journey_id = j.id
             and s.started_at >= date_trunc('week', this_day::timestamp) at time zone zone
             and s.started_at < (this_day + 1)::timestamp at time zone zone
