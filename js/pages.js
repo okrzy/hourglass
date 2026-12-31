@@ -1,11 +1,11 @@
 // The main screens: Today, Habits, a single day, To do and Analytics.
 import { html, useState, useEffect, useRef, useMemo } from '../vendor/preact.js';
 import { state, put, del, waiting } from './store.js';
-import { timer, startFocus } from './timer.js';
+import { timer, startFocus, busy } from './timer.js';
 import { useWidth, useDesk, Icon, Flame, Round, Back, Sheet, Confirm, StartRing, colorOf, ink, go, swap, smooth, parse } from './ui.js';
 import { buckets, LineChart, BarChart } from './chart.js';
 import { COLORS } from './config.js';
-import { uuid, today, monday, addDays, dayKey, fromKey, daySeconds, weekSeconds, totals, split, dayRows, streak, heatLevel, level, dayOf, fmtLen, fmtBig, fmtClock, fmtDate, fmtHours, pad } from './util.js';
+import { uuid, today, monday, addDays, dayKey, fromKey, daySeconds, weekSeconds, totals, split, dayRows, streak, heatLevel, level, dayOf, fmtLen, fmtBig, fmtClock, fmtDate, fmtHours, pad, pace, dueLine } from './util.js';
 
 export const journeys = () => [...state.journeys].sort((a, b) => a.position - b.position || (a.created_at < b.created_at ? -1 : 1));
 const jOf = (id) => state.journeys.find((j) => j.id === id);
@@ -19,13 +19,13 @@ export function JourneyCard({ j }) {
   const live = d && d.kind === 'focus' && d.journey_id === j.id;
   const start = () => {
     if (live) return go('/timer');
-    if (d && d.kind === 'focus' && d.phase !== 'done') return setAsk(true);
+    if (busy(d)) return setAsk(true);
     startFocus(j.id); go('/timer');
   };
-  const other = d && jOf(d.journey_id);
-  return html`<div class="card journey"><button type="button" class="open" onClick=${() => go('/journey/' + j.id)} aria-label=${'Open ' + j.name}><span class="tile" style=${{ color: ink(j) }}><${Icon} n=${j.icon} s=${24} /></span><span style="min-width:0"><span class="name">${j.name}</span><span class="mute" style="font-size:14px">${goal ? fmtLen(done) + ' of ' + fmtHours(j.weekly_minutes) : fmtLen(done) + ' this week'}</span></span></button>
+  const other = d && jOf(d.journey_id), due = dueLine(pace(state, j));
+  return html`<div class="card journey"><button type="button" class="open" onClick=${() => go('/journey/' + j.id)} aria-label=${'Open ' + j.name}><span class="tile" style=${{ color: ink(j) }}><${Icon} n=${j.icon} s=${24} /></span><span style="min-width:0"><span class="name">${j.name}</span><span class="mute" style="font-size:14px">${goal ? fmtLen(done) + ' of ' + fmtHours(j.weekly_minutes) : fmtLen(done) + ' this week'}</span>${due && html`<span class="mute small" style="display:block">${due}</span>`}</span></button>
     <${StartRing} part=${goal ? done / goal : 0} color=${ink(j)} live=${live} label=${(live ? 'Go to the running timer for ' : 'Start ') + j.name} onClick=${start} />
-    ${ask && html`<${Sheet} title="A timer is already going" onClose=${() => setAsk(false)}><p>${other ? other.name : 'Another journey'} has a session that isn't finished. End it first, then start ${j.name}.</p><div class="two"><button type="button" class="btn quiet" onClick=${() => setAsk(false)}>Not now</button><button type="button" class="btn" onClick=${() => go('/timer')}>Go to timer</button></div></${Sheet}>`}</div>`;
+    ${ask && html`<${Sheet} title="A timer is already going" onClose=${() => setAsk(false)}><p>${other ? other.name : 'Another journey'} has a session that isn't finished. Finish it first, then start ${j.name}.</p><div class="two"><button type="button" class="btn quiet" onClick=${() => setAsk(false)}>Not now</button><button type="button" class="btn" onClick=${() => go('/timer')}>Go to timer</button></div></${Sheet}>`}</div>`;
 }
 
 const starter = () => [['Literature CLEP', 'book', 'blue'], ['Homelab building', 'server', 'orange']].forEach(([name, icon, color], i) => put('journeys', { id: uuid(), name, icon, color, weekly_minutes: 180, target_minutes: null, position: i, created_at: new Date().toISOString() }));

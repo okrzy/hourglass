@@ -4,11 +4,10 @@ import { state, subscribe } from './store.js';
 import { onTick } from './timer.js';
 import { COLORS } from './config.js';
 
-// ---- redraw a component when data changes, or every so often
+// ---- redraw a component when data changes, or when the timer ticks
 // useLayoutEffect, not useEffect: it has to be listening before the first data shows up.
 export function useStore() { const [, f] = useState(0); useLayoutEffect(() => subscribe(() => f((n) => n + 1)), []); return state; }
 export function useClock() { const [, f] = useState(0); useLayoutEffect(() => onTick(() => f((n) => n + 1)), []); }
-export function useTick(ms, on = true) { const [, f] = useState(0); useEffect(() => { if (!on) return; const t = setInterval(() => f((n) => n + 1), ms); return () => clearInterval(t); }, [ms, on]); }
 // True on wide screens. Same width as the desktop part of app.css. Phones skip building what they'd only hide.
 const wide = matchMedia('(min-width: 1000px)');
 export function useDesk() { const [on, set] = useState(wide.matches); useLayoutEffect(() => { const f = () => set(wide.matches); f(); wide.addEventListener('change', f); return () => wide.removeEventListener('change', f); }, []); return on; }

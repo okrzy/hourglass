@@ -15,10 +15,14 @@ create table if not exists public.journeys (
   color          text not null default 'blue',
   weekly_minutes integer not null default 180 check (weekly_minutes between 0 and 10080),
   target_minutes integer check (target_minutes > 0),
+  target_date    date,
   position       integer not null default 0,
   created_at     timestamptz not null default now(),
   unique (id, user_id)
 );
+
+-- Added later, so a database set up before then gets it too.
+alter table public.journeys add column if not exists target_date date;
 
 create table if not exists public.sub_journeys (
   id         uuid primary key,

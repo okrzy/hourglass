@@ -1,11 +1,11 @@
 // The timer screen, plus the pages where you add or change things.
 import { html, useState, useEffect, useRef } from '../vendor/preact.js';
-import { state, put, del, settings, setSetting, signIn, signOut, sync, toast, now } from './store.js';
+import { state, put, del, settings, setSetting, signIn, signOut, sync, toast } from './store.js';
 import * as T from './timer.js';
-import { useTick, useClock, Icon, Round, Back, Sheet, Confirm, Stepper, Switch, JOURNEY_ICONS, colorOf, ink, back, go, swap, parse } from './ui.js';
+import { useClock, Icon, Round, Back, Sheet, Confirm, Stepper, Switch, JOURNEY_ICONS, colorOf, ink, back, go, swap, parse } from './ui.js';
 import { journeys } from './pages.js';
-import { COLORS, QUICK_LENGTHS, MAX_LENGTH } from './config.js';
-import { uuid, fmtLen, fmtTimer, fmtClock, fmtDate, fmtHours, level, finishDate, totals } from './util.js';
+import { COLORS, QUICK_LENGTHS, MAX_LENGTH, MAX_EXTRA_HOURS } from './config.js';
+import { uuid, fmtLen, fmtTimer, fmtClock, fmtDate, fmtHours, level, finishDate, totals, pace } from './util.js';
 import { chime, unlockSound, keepAwake } from './alerts.js';
 
 const jOf = (id) => state.journeys.find((j) => j.id === id);
@@ -15,29 +15,45 @@ const leave = () => swap('/');
 export function TimerPage() {
   const d = T.timer();
   useClock();
-  const awake = !!d && d.phase === 'run' && settings().awake;
+  const extra = T.over(d) !== null, awake = !!d && (d.phase === 'run' || extra) && settings().awake;
   useEffect(() => { keepAwake(awake); return () => keepAwake(false); }, [awake]);
   useEffect(() => { if (!d) leave(); }, [!d]);
   if (!d) return null;
   if (d.kind === 'break') return html`<${BreakView} d=${d} />`;
-  return d.phase === 'done' || d.phase === 'review' ? html`<${Review} d=${d} />` : html`<${Running} d=${d} />`;
+  if (d.extra) return html`<${Extra} key=${d.sid} d=${d} />`;
+  return (d.phase === 'done' && !extra) || d.phase === 'review' ? html`<${Review} d=${d} />` : html`<${Running} d=${d} />`;
 }
 
 function Dial({ d, color, dark }) {
-  const e = T.elapsed(d), text = fmtTimer(d.plan ? Math.ceil(d.plan - e) : e);
+  const e = T.elapsed(d), x = T.over(d), text = x !== null ? '+' + fmtTimer(x) : fmtTimer(d.plan ? Math.ceil(d.plan - e) : e);
   return html`<div class="dial"><div class="sand" style=${{ transform: `translateY(${100 - (d.plan ? e / d.plan : (e % 3600) / 3600) * 100}%)`, background: dark }} /><div class=${'time' + (text.length > 5 ? ' long' : '')} role="timer">${text}</div></div>`;
 }
 
+// A stray thought goes straight to the to do list, so you can forget it and stay focused.
+// The box is always there because iPhones only open the keyboard when you tap a real one.
+let thought = ''; // kept if the timer screen closes while you're typing
+function Jot() {
+  const [text, setText] = useState(thought), box = useRef(null), set = (t) => { thought = t; setText(t); };
+  const add = (e) => {
+    e.preventDefault(); const title = text.trim(); if (!title) return;
+    put('tasks', { id: uuid(), title, note: '', journey_id: null, done_at: null, created_at: new Date().toISOString() });
+    set(''); box.current.blur(); toast('Saved to your to do list');
+  };
+  return html`<form class="jot" onSubmit=${add}><input ref=${box} type="text" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="Jot down a thought" placeholder="Jot down a thought" value=${text} onInput=${(e) => set(e.target.value)} />${text.trim() && html`<button type="submit">Save</button>`}</form>`;
+}
+
+// Also shows the extra time after a timer runs out, so nothing jumps while you're typing a thought.
 function Running({ d }) {
   const j = jOf(d.journey_id), [pick, setPick] = useState(false), [ask, setAsk] = useState(false);
-  const task = state.tasks.find((t) => t.id === d.task), sub = state.sub_journeys.find((s) => s.id === d.sub), paused = d.phase === 'pause';
+  const task = state.tasks.find((t) => t.id === d.task), sub = state.sub_journeys.find((s) => s.id === d.sub), paused = d.phase === 'pause', extra = T.over(d) !== null;
   // Ending within the first 10 seconds is almost always a mistake tap, so there is nothing to save.
   const stop = () => (T.elapsed(d) < 10 ? setAsk(true) : T.end());
   return html`<div class="timer"><div class="row" style="width:100%"><${Back} to="/">Back</${Back}></div>
     <div class="title"><h1 style=${{ color: ink(j) }}><${Icon} n=${j ? j.icon : 'star'} s=${24} />${j ? j.name : ''}</h1><button type="button" class="pickline" onClick=${() => setPick(true)}><span class="clip">${[sub && sub.name, task && task.title].filter(Boolean).join(', ') || "Pick what you're working on"}</span><${Icon} n="down" s=${16} w=${2.4} /></button></div>
     <${Dial} d=${d} color=${ink(j)} dark=${colorOf(j).heat[1]} />
-    <span class="mute">Started ${fmtClock(d.start)}${paused ? ', paused' : d.plan ? ', ends ' + fmtClock(d.since + (d.plan - d.acc) * 1000) : ''}</span>
-    <div class="controls"><button type="button" class="btn" style=${{ background: ink(j) }} onClick=${paused ? T.resume : T.pause}>${paused ? 'Resume' : 'Pause'}</button><button type="button" class="btn quiet" onClick=${stop}>End</button></div>
+    <span class="mute center">${extra ? `${fmtLen(d.acc)} saved. Counting extra time.` : html`Started ${fmtClock(d.start)}${paused ? ', paused' : d.plan ? ', ends ' + fmtClock(d.since + (d.plan - d.acc) * 1000) : ''}`}</span>
+    <div class="controls">${extra ? html`<button type="button" class="btn" style=${{ background: ink(j) }} onClick=${T.stopExtra}>Stop</button>` : html`<button type="button" class="btn" style=${{ background: ink(j) }} onClick=${paused ? T.resume : T.pause}>${paused ? 'Resume' : 'Pause'}</button><button type="button" class="btn quiet" onClick=${stop}>End</button>`}</div>
+    <${Jot} />
     ${pick && html`<${WorkSheet} d=${d} onClose=${() => setPick(false)} />`}
     ${ask && html`<${Confirm} title="Cancel this timer?" text="It just started, so there's nothing to save yet." yes="Cancel timer" no="Keep going" onNo=${() => setAsk(false)} onYes=${() => { T.throwOut(); leave(); }} />`}</div>`;
 }
@@ -71,16 +87,23 @@ function useNote(d) {
   return [field, (then) => () => { commit(); then(); }];
 }
 
+// After Stop: how much of the extra time was real? Nothing is added until you answer.
+function Extra({ d }) {
+  const j = jOf(d.journey_id), all = Math.floor(d.extra / 60), [text, setText] = useState(String(all)), n = +text, bad = !text || n < 1 || n > all, color = ink(j);
+  return html`<form class="review" onSubmit=${(e) => { e.preventDefault(); if (!bad) T.countExtra(n); }}><div style="display:flex;flex-direction:column;gap:8px"><span style=${{ color, font: '800 20px/26px var(--head)', display: 'flex', alignItems: 'center', gap: '8px' }}><${Icon} n=${j ? j.icon : 'star'} s=${22} />${j ? j.name : ''}</span><h1>Count the extra ${fmtLen(all * 60)}?</h1></div>
+    <div class="card pad col-gap"><span style="color:var(--soft)">${fmtLen(d.acc)} is already saved. You stopped ${fmtLen(all * 60)} after time was up.</span><label class="field">Minutes to count<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" value=${text} onInput=${(e) => { const t = e.target.value.replace(/\D/g, ''); e.target.value = t; setText(t); }} /></label>${bad && html`<span class="error" role="alert">Pick something from 1 to ${all}, or leave it out.</span>`}</div>
+    <div class="col-gap" style="gap:12px"><button type="submit" class="btn" style=${{ background: color }} disabled=${bad}>Count ${bad ? 'it' : fmtLen(n * 60)}</button><button type="button" class="btn quiet" onClick=${() => T.countExtra(0)}>Leave it out</button></div></form>`;
+}
+
 function Review({ d }) {
   const j = jOf(d.journey_id), over = d.phase === 'done', [ask, setAsk] = useState(false), [full, setFull] = useState(false);
-  useTick(15000);
-  const late = Math.floor((now() - d.stop) / 60000) * 60, task = state.tasks.find((t) => t.id === d.task), color = ink(j), dark = colorOf(j).heat[1], s = settings(), [note, noted] = useNote(d);
+  const task = state.tasks.find((t) => t.id === d.task), color = ink(j), s = settings(), [note, noted] = useNote(d);
   const left = !over && d.plan && d.acc < d.plan ? Math.ceil((d.plan - d.acc) / 60) : 0, long = T.isLong(d);
   const again = noted(T.keepGoing);
   const finish = noted(() => { if (over) T.clear(); else T.save(); leave(); });
-  return html`<div class="review"><div style="display:flex;flex-direction:column;gap:8px"><span style=${{ color, font: '800 20px/26px var(--head)', display: 'flex', alignItems: 'center', gap: '8px' }}><${Icon} n=${j ? j.icon : 'star'} s=${22} />${j ? j.name : ''}</span><h1>${over ? "Time's up. Still working?" : 'Session ended'}</h1></div>
+  return html`<div class="review"><div style="display:flex;flex-direction:column;gap:8px"><span style=${{ color, font: '800 20px/26px var(--head)', display: 'flex', alignItems: 'center', gap: '8px' }}><${Icon} n=${j ? j.icon : 'star'} s=${22} />${j ? j.name : ''}</span><h1>${over ? 'Session saved' : 'Session ended'}</h1></div>
     <div class="card pad" style="display:flex;flex-direction:column;gap:14px"><div><span class="mute" style="font-size:14px">${over ? 'Logged' : 'Time focused'}</span><div class="big">${d.acc < 3600 && !over ? Math.floor(d.acc / 60) + 'm ' + String(Math.floor(d.acc % 60)).padStart(2, '0') + 's' : fmtLen(d.acc)}</div><span style="color:var(--soft)">${fmtClock(d.start)} to ${fmtClock(d.stop)}</span></div>
-      ${over && html`<div style="display:flex;flex-direction:column;gap:10px"><span class="mute" style="font-size:14px">Forgot to restart it? Add the time.</span>${late >= 60 && late <= 14400 && html`<button type="button" class="btn" style=${{ background: dark, color: 'var(--text)', minHeight: '48px', fontSize: '15px' }} onClick=${noted(() => T.addTime(late))}>I kept working, add all ${fmtLen(late)}</button>`}<div class="chips">${[5, 10, 15].map((m) => html`<button type="button" key=${m} style=${{ background: dark }} onClick=${noted(() => T.addTime(m * 60))}>+${m} min</button>`)}</div></div>`}
+      ${over && d.extra == null && html`<span class="mute" style="font-size:14px;line-height:20px">Extra time ran past ${MAX_EXTRA_HOURS} hours, so none was added. If you did keep working, change the times below.</span>`}
       ${task && html`<label class="row" style="min-height:44px"><span style="overflow-wrap:anywhere">Finished "${task.title}"</span><${Switch} label=${'Finished ' + task.title} on=${!!task.done_at} set=${(on) => put('tasks', { id: task.id, done_at: on ? new Date().toISOString() : null })} /></label>`}
       ${note}
       ${over && html`<button type="button" style=${{ color, minHeight: '44px', textAlign: 'left', margin: '-8px 0' }} onClick=${noted(() => { const k = new Date(d.start); T.clear(); swap('/day/' + k.getFullYear() + '-' + String(k.getMonth() + 1).padStart(2, '0') + '-' + String(k.getDate()).padStart(2, '0') + '?s=' + d.sid); })}>Edit start and end times</button>`}</div>
@@ -103,14 +126,22 @@ export function LiveBar() {
   useClock();
   if (!d) return null;
   const j = jOf(d.journey_id), e = T.elapsed(d), brk = d.kind === 'break', color = brk ? COLORS.green.ink : ink(j);
-  const label = d.phase === 'done' ? (brk ? "Break's over" : "Time's up") : d.phase === 'review' ? 'Not saved yet' : d.phase === 'pause' ? 'Paused' : '';
-  return html`<button type="button" class="card livebar" style=${{ borderColor: color }} onClick=${() => go('/timer')}><span style=${{ color }}><${Icon} n=${brk ? 'cup' : j ? j.icon : 'star'} /></span><span class="clip" style="flex:1;font-weight:500">${brk ? 'Break' : j ? j.name : ''}${label && html`<span class="mute small" style="display:block">${label}</span>`}</span>${(d.phase === 'run' || d.phase === 'pause') && html`<b>${fmtTimer(d.plan ? Math.ceil(d.plan - e) : e)}</b>`}<span class="mute"><${Icon} n="right" s=${18} w=${2.4} /></span></button>`;
+  const x = T.over(d), label = x !== null ? 'Extra time' : d.extra ? 'Count the extra time?' : d.phase === 'done' ? (brk ? "Break's over" : "Time's up") : d.phase === 'review' ? 'Not saved yet' : d.phase === 'pause' ? 'Paused' : '';
+  return html`<button type="button" class="card livebar" style=${{ borderColor: color }} onClick=${() => go('/timer')}><span style=${{ color }}><${Icon} n=${brk ? 'cup' : j ? j.icon : 'star'} /></span><span class="clip" style="flex:1;font-weight:500">${brk ? 'Break' : j ? j.name : ''}${label && html`<span class="mute small" style="display:block">${label}</span>`}</span>${x !== null ? html`<b>+${fmtTimer(x)}</b>` : (d.phase === 'run' || d.phase === 'pause') && html`<b>${fmtTimer(d.plan ? Math.ceil(d.plan - e) : e)}</b>`}<span class="mute"><${Icon} n="right" s=${18} w=${2.4} /></span></button>`;
 }
 
 // ---------------------------------------------------------------- Add or edit a journey
+function paceText(p, weekly) {
+  if (p.left <= 0) return 'You already hit this goal.';
+  if (p.late) return p.by + ' has passed with ' + fmtLen(p.left) + ' to go. Pick a new date.';
+  if (p.left > p.days * 86400) return "There aren't enough hours before " + p.by + '. Pick a later date.';
+  if (!p.week) return fmtLen(p.left) + ' to go by ' + p.by + ', ' + (p.days === 1 ? 'which is today.' : 'with ' + p.days + ' days left counting today.');
+  const need = 'You need ' + fmtLen(p.week) + ' a week to finish by ' + p.by + '.';
+  return !weekly ? need : need + (weekly * 60 >= p.week ? ' Your weekly goal covers it.' : ' Your weekly goal is ' + fmtHours(weekly) + ', so raise it or pick a later date.');
+}
 export function JourneyPage({ id }) {
   const old = jOf(id);
-  const [f, set] = useState(() => ({ name: '', icon: 'book', color: Object.keys(COLORS).find((c) => !state.journeys.some((j) => j.color === c)) || 'blue', weekly_minutes: 180, target_minutes: null, ...old }));
+  const [f, set] = useState(() => ({ name: '', icon: 'book', color: Object.keys(COLORS).find((c) => !state.journeys.some((j) => j.color === c)) || 'blue', weekly_minutes: 180, target_minutes: null, target_date: null, ...old }));
   const [newId] = useState(uuid), [subs, setSubs] = useState(() => state.sub_journeys.filter((s) => s.journey_id === id)), [name, setName] = useState(''), [ask, setAsk] = useState(false);
   // Your own focus length: a quick pick, or whatever is typed in the box. Empty means use Settings.
   const [len, setLen] = useState(() => String((old && T.ownLength(id)) || '')), [typed, setTyped] = useState(() => !!len && !QUICK_LENGTHS.includes(+len)), badLen = !!len && (+len < 1 || +len > MAX_LENGTH), s = settings();
@@ -118,21 +149,23 @@ export function JourneyPage({ id }) {
   const save = (e) => {
     e.preventDefault(); if (!f.name.trim() || badLen) return;
     const jid = old ? old.id : newId, now = new Date().toISOString();
-    put('journeys', { id: jid, name: f.name.trim(), icon: f.icon, color: f.color, weekly_minutes: f.weekly_minutes, target_minutes: f.target_minutes || null, position: old ? old.position : Math.max(-1, ...state.journeys.map((j) => j.position)) + 1, created_at: old ? old.created_at : now });
+    put('journeys', { id: jid, name: f.name.trim(), icon: f.icon, color: f.color, weekly_minutes: f.weekly_minutes, target_minutes: f.target_minutes || null, target_date: (f.target_minutes && f.target_date) || null, position: old ? old.position : Math.max(-1, ...state.journeys.map((j) => j.position)) + 1, created_at: old ? old.created_at : now });
     T.setLength(jid, +len || null);
     const list = name.trim() ? [...subs, { id: uuid(), name: name.trim(), fresh: true }] : subs;
     list.filter((s) => s.fresh).forEach((s) => put('sub_journeys', { id: s.id, journey_id: jid, name: s.name, created_at: now }));
     state.sub_journeys.filter((s) => s.journey_id === jid && !list.some((x) => x.id === s.id)).forEach((s) => del('sub_journeys', s.id));
     back('/');
   };
-  const lv = old && level(state, id), eta = old && finishDate(state, { ...f, id }), sum = old ? totals(state.sessions).journeys.get(id) || 0 : 0;
+  const lv = old && level(state, id), eta = old && finishDate(state, { ...f, id }), sum = old ? totals(state.sessions).journeys.get(id) || 0 : 0, plan = pace(state, { ...f, id });
   return html`<form class="page full" onSubmit=${save}><div class="row"><h1>${old ? 'Edit journey' : 'New journey'}</h1><${Round} n="x" label="Close" onClick=${() => back('/')} /></div>
     ${old && html`<div class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="row"><b style="font:800 20px/26px var(--head)">Level ${lv.n}</b><span class="mute">${fmtLen(sum)} total</span></div><div class="track"><i style=${{ width: lv.part * 100 + '%', background: tint }} /></div><span class="mute small">${fmtLen(lv.left)} to level ${lv.n + 1}${eta === 'done' ? '. You hit your big goal!' : eta ? '. At your pace you hit ' + fmtHours(f.target_minutes) + ' around ' + fmtDate(eta, { month: 'long', day: 'numeric', year: 'numeric' }) : ''}</span></div>`}
     <div class="card pad col-gap" style="gap:18px"><label class="field">Name<input type="text" maxlength="60" required placeholder="Security+" value=${f.name} onInput=${(e) => up({ name: e.target.value })} /></label>
       <div class="field"><span>Icon</span><div class="icons">${JOURNEY_ICONS.map((n) => html`<button type="button" key=${n} aria-label=${n + ' icon'} aria-pressed=${f.icon === n ? 'true' : 'false'} style=${{ color: f.icon === n ? 'var(--dark)' : 'var(--text)', ...(f.icon === n ? { background: tint } : {}) }} onClick=${() => up({ icon: n })}><${Icon} n=${n} s=${24} /></button>`)}</div></div>
       <div class="field"><span>Color</span><div class="colors">${Object.keys(COLORS).map((c) => html`<button type="button" key=${c} aria-label=${c} aria-pressed=${f.color === c ? 'true' : 'false'} style=${f.color === c ? { borderColor: 'var(--text)' } : {}} onClick=${() => up({ color: c })}><span style=${{ background: COLORS[c].ink }} /></button>`)}</div></div></div>
     <div class="card pad col-gap"><div class="row"><span style="font-size:16px;font-weight:500">Weekly goal</span><${Stepper} label="hours per week" value=${f.weekly_minutes ? fmtHours(f.weekly_minutes) : 'Off'} less=${() => up({ weekly_minutes: Math.max(0, f.weekly_minutes - 30) })} more=${() => up({ weekly_minutes: Math.min(6000, f.weekly_minutes + 30) })} /></div>
-      <div class="row"><span><span style="font-size:16px;font-weight:500">Big goal</span><span class="mute small" style="display:block">Total hours to reach</span></span><${Stepper} label="total hours" value=${f.target_minutes ? fmtHours(f.target_minutes) : 'Off'} less=${() => up({ target_minutes: (f.target_minutes || 0) - 600 > 0 ? f.target_minutes - 600 : null })} more=${() => up({ target_minutes: Math.min(600000, (f.target_minutes || 0) + 600) })} /></div></div>
+      <div class="row"><span><span style="font-size:16px;font-weight:500">Big goal</span><span class="mute small" style="display:block">Total hours to reach</span></span><${Stepper} label="total hours" value=${f.target_minutes ? fmtHours(f.target_minutes) : 'Off'} less=${() => up({ target_minutes: (f.target_minutes || 0) - 600 > 0 ? f.target_minutes - 600 : null })} more=${() => up({ target_minutes: Math.min(600000, (f.target_minutes || 0) + 600) })} /></div>
+      ${f.target_minutes && html`<div class="row"><span><span style="font-size:16px;font-weight:500">Target date</span><span class="mute small" style="display:block">Optional</span></span><span style="display:flex;align-items:center;gap:8px">${f.target_date && html`<button type="button" class="round" style="border:0;background:none;color:var(--mute)" aria-label="Clear target date" onClick=${() => up({ target_date: null })}><${Icon} n="x" s=${18} w=${2.4} /></button>`}<input type="date" class="timebox date" aria-label="Target date" max="2099-12-31" value=${f.target_date || ''} onInput=${(e) => up({ target_date: e.target.value || null })} /></span></div>`}
+      ${plan && html`<p style="font-size:14px;line-height:20px;color:var(--soft)">${paceText(plan, f.weekly_minutes)}</p>`}</div>
     ${state.loaded && html`<div class="card pad" style="display:flex;flex-direction:column;gap:12px"><span><span style="font-size:16px;font-weight:500">Focus length</span><span class="mute small" style="display:block">Default is ${s.noLimit ? 'no time limit' : s.focus + ' min'}, from Settings</span></span>
       <div class="lens" role="group" aria-label="Focus length">${['', ...QUICK_LENGTHS].map((m) => { const on = !typed && len === String(m); return html`<button type="button" key=${m} aria-label=${m ? m + ' minutes' : 'Default'} aria-pressed=${on ? 'true' : 'false'} style=${on ? { background: tint, color: 'var(--dark)' } : {}} onClick=${() => { setLen(String(m)); setTyped(false); }}>${m || 'Default'}</button>`; })}</div>
       <label class="field own">Custom minutes<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" placeholder=${'1 to ' + MAX_LENGTH} value=${typed ? len : ''} style=${typed && len && !badLen ? { borderColor: tint } : {}} onInput=${(e) => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n; setLen(n); setTyped(!!n); }} /></label>${badLen && html`<span class="error" role="alert">Pick something from 1 to ${MAX_LENGTH} minutes.</span>`}</div>`}
@@ -149,7 +182,7 @@ export function TaskPage({ id }) {
   const [f, set] = useState(() => old ? { title: old.title, note: old.note, j: old.journey_id } : { title: '', note: '', j: parse().q.get('j') || (list[0] ? list[0].id : null) }), [ask, setAsk] = useState(false);
   const [newId] = useState(uuid), j = jOf(f.j), up = (p) => set({ ...f, ...p }), ok = !!f.title.trim();
   const save = () => { const tid = old ? old.id : newId; put('tasks', { id: tid, title: f.title.trim(), note: f.note.trim(), journey_id: j ? j.id : null, done_at: old ? old.done_at : null, created_at: old ? old.created_at : new Date().toISOString() }); return tid; };
-  const run = () => { const d = T.timer(), tid = save(); if (d && d.kind === 'focus' && d.phase !== 'done') { toast('Task saved. Finish the timer you have going first.'); back('/todo'); return; } T.startFocus(j.id, { task: tid }); swap('/timer'); };
+  const run = () => { const d = T.timer(), tid = save(); if (T.busy(d)) { toast('Task saved. Finish the timer you have going first.'); back('/todo'); return; } T.startFocus(j.id, { task: tid }); swap('/timer'); };
   return html`<form class="page full" onSubmit=${(e) => { e.preventDefault(); if (ok) { save(); back('/todo'); } }}><div class="row"><h1>${old ? 'Edit task' : 'New task'}</h1><${Round} n="x" label="Close" onClick=${() => back('/todo')} /></div>
     <div class="card pad"><label class="field">What needs to get done?<input type="text" maxlength="200" required value=${f.title} onInput=${(e) => up({ title: e.target.value })} /></label></div>
     <div class="card pad" style="display:flex;flex-direction:column;gap:10px" role="group" aria-label="Journey"><span class="mute" style="font-size:14px">Journey</span>${[...list, null].map((x) => { const on = x ? f.j === x.id : !j; return html`<button type="button" class="opt" key=${x ? x.id : 'none'} aria-pressed=${on ? 'true' : 'false'} style=${on ? { borderColor: ink(x) } : {}} onClick=${() => up({ j: x ? x.id : null })}><span style=${{ color: ink(x) }}><${Icon} n=${x ? x.icon : 'none'} /></span><span>${x ? x.name : 'No journey'}</span>${on && html`<span style=${{ color: ink(x) }}><${Icon} n="check" s=${20} w=${2.8} /></span>`}</button>`; })}</div>

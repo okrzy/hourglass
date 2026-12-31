@@ -9,9 +9,11 @@
 //   since  when the current stretch started, empty when stopped
 //   start  when the whole session started
 //   stop   when it ended
+//   extra  seconds past the planned end, set when you press Stop. Empty means still counting.
 import { state, put, del, settings, setSetting, subscribe, sync, now as clock, upToDate, onlyIf } from './store.js';
 import { uuid, fmtTimer } from './util.js';
 import { chime, notify } from './alerts.js';
+import { MAX_EXTRA_HOURS } from './config.js';
 
 export const timer = () => { const r = state.timer[0]; return (r && r.data) || null; };
 const set = (data) => put('timer', { id: state.user.id, data });
@@ -20,6 +22,18 @@ export const elapsed = (d, now = clock()) => {
   const e = d.acc + (d.since ? Math.max(0, now - d.since) / 1000 : 0);
   return d.plan ? Math.min(d.plan, e) : e;
 };
+
+// Once time is up the clock keeps going. This is how far past it is, in seconds, or null when
+// extra time isn't counting. It comes from when the timer ended, so it also works if the app was closed.
+export function over(d, now = clock()) {
+  if (!d || d.kind !== 'focus' || d.phase !== 'done' || d.extra != null) return null;
+  const sec = Math.max(0, now - d.stop) / 1000;
+  return sec < MAX_EXTRA_HOURS * 3600 ? sec : null;
+}
+// Extra time you haven't said yes or no to. Less than a minute isn't worth asking about.
+export const unanswered = (d) => { const x = over(d), sec = x === null ? (d && d.extra) || 0 : x; return sec >= 60 ? sec : 0; };
+// True when starting another timer would lose something.
+export const busy = (d) => !!d && d.kind === 'focus' && (d.phase !== 'done' || unanswered(d) > 0);
 
 // A journey can have its own focus length. Without one it uses the length in Settings.
 // They're kept with your settings as { journey id: minutes }.
@@ -46,7 +60,8 @@ export function pause() { const d = timer(); if (d && d.phase === 'run') set({ .
 export function resume() { const d = timer(); if (d) set({ ...d, phase: 'run', since: clock() }); }
 export function end() { const d = timer(); if (d) set({ ...d, phase: 'review', acc: elapsed(d), since: null, stop: clock() }); }
 export const clear = () => set(null);
-export const choose = (patch) => { const d = timer(); if (d) set({ ...d, ...patch }); };
+// While extra time counts the session is already saved, so a new pick goes on it too.
+export const choose = (patch) => { const d = timer(); if (!d) return; const next = { ...d, ...patch }; if (d.phase === 'done' && state.sessions.some((s) => s.id === d.sid)) saveSession(next); set(next); };
 
 function saveSession(d) {
   const old = state.sessions.find((s) => s.id === d.sid);
@@ -96,13 +111,19 @@ function ring() {
 export function keepGoing() {
   const d = timer();
   const left = d.phase === 'review' && d.plan && d.acc < d.plan;
-  set({ ...d, phase: 'run', since: clock(), stop: null, plan: !d.plan ? 0 : left ? d.plan : Math.round(d.acc) + focusLength(d.journey_id) * 60 });
+  set({ ...d, phase: 'run', since: clock(), stop: null, extra: null, plan: !d.plan ? 0 : left ? d.plan : Math.round(d.acc) + focusLength(d.journey_id) * 60 });
 }
-// Adds time you forgot to track. It never pushes the end past right now.
-// If it would, the start moves earlier instead.
-export function addTime(sec) {
+// Stop ends the extra time. It only goes on the session after you say how much of it to count.
+export function stopExtra() { const d = timer(), sec = over(d); if (sec !== null) set({ ...d, extra: sec >= 60 ? Math.floor(sec) : 0 }); }
+export function countExtra(minutes) {
+  const d = timer(); if (!d || !d.extra) return;
+  const sec = minutes >= Math.floor(d.extra / 60) ? d.extra : minutes * 60;
+  if (sec > 0) addTime(sec); else set({ ...d, extra: 0 });
+}
+// The end never goes past right now. If it would, the start moves earlier instead.
+function addTime(sec) {
   const d = timer(), acc = d.acc + sec, stop = Math.min(clock(), d.stop + sec * 1000);
-  const next = { ...d, acc, plan: d.plan ? Math.max(d.plan, acc) : 0, stop, start: Math.min(d.start, stop - acc * 1000) };
+  const next = { ...d, extra: 0, acc, plan: d.plan ? Math.max(d.plan, acc) : 0, stop, start: Math.min(d.start, stop - acc * 1000) };
   saveSession(next); set(next);
 }
 // The note on the end screen. It goes on the session once that's saved, and waits with the timer until then.
@@ -116,26 +137,26 @@ export function save() { const d = timer(); saveSession(d); clear(); }
 export function throwOut() { const d = timer(); if (state.sessions.some((s) => s.id === d.sid)) del('sessions', d.sid); clear(); }
 
 // ---- the clock. It wakes up right when the shown second changes, and only while a
-// timer is running. With no timer the app does nothing at all.
+// timer is running or extra time is counting. With no timer the app does nothing at all.
 const watchers = new Set();
 export const onTick = (f) => { watchers.add(f); return () => watchers.delete(f); };
 let next = null;
 function title() {
-  const d = timer(), j = d && state.journeys.find((x) => x.id === d.journey_id);
-  const t = !d ? 'Hourglass' : d.phase === 'done' ? "Time's up" : fmtTimer(d.plan ? Math.ceil(d.plan - elapsed(d)) : elapsed(d)) + ' ' + (d.kind === 'break' ? 'Break' : j ? j.name : '');
+  const d = timer(), j = d && state.journeys.find((x) => x.id === d.journey_id), x = over(d);
+  const t = !d ? 'Hourglass' : x !== null ? '+' + fmtTimer(x) + ' ' + (j ? j.name : '') : d.phase === 'done' ? "Time's up" : fmtTimer(d.plan ? Math.ceil(d.plan - elapsed(d)) : elapsed(d)) + ' ' + (d.kind === 'break' ? 'Break' : j ? j.name : '');
   if (document.title !== t) document.title = t;
 }
-let busy = false;
+let working = false;
 export function tick() {
-  if (busy) return; // saving a finished session calls back into here
-  busy = true;
+  if (working) return; // saving a finished session calls back into here
+  working = true;
   clearTimeout(next); next = null;
   if (state.user) { check(); ring(); }
   title();
   watchers.forEach((f) => f());
-  const d = timer();
-  if (d && d.phase === 'run') next = setTimeout(tick, 1000 - ((elapsed(d) * 1000) % 1000) + 5);
-  busy = false;
+  const d = timer(), sec = d && d.phase === 'run' ? elapsed(d) : over(d);
+  if (sec !== null) next = setTimeout(tick, 1000 - ((sec * 1000) % 1000) + 5);
+  working = false;
 }
 let last = null;
 subscribe(() => { const d = timer(); if (d !== last) { last = d; tick(); } });

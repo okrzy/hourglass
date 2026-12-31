@@ -20,6 +20,9 @@ export const DEFAULTS = {
 export const QUICK_LENGTHS = [10, 25, 45];
 export const MAX_LENGTH = 240;
 
+// Extra time stops counting after this many hours, since by then you most likely walked away.
+export const MAX_EXTRA_HOURS = 4;
+
 // Leveling: hours per level, and how many minutes a finished task is worth.
 export const HOURS_PER_LEVEL = 10;
 export const TASK_XP_MINUTES = 10;

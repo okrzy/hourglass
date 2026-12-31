@@ -121,3 +121,14 @@ export function finishDate(state, j) {
   if (!perWeek) return null;
   return addDays(today(), Math.ceil((left / perWeek) * 7));
 }
+// What it takes to reach a big goal by its target date. "week" is seconds needed per week,
+// rounded up to 5 minutes. In the last week that number stops making sense, so it's left out.
+export function pace(state, j) {
+  if (!j.target_minutes || !j.target_date) return null;
+  const left = j.target_minutes * 60 - (totals(state.sessions).journeys.get(j.id) || 0);
+  const by = fromKey(j.target_date), days = Math.round((by - today()) / DAY) + 1; // today counts too
+  const year = by.getFullYear() === today().getFullYear() ? {} : { year: 'numeric' };
+  return { left, days, by: fmtDate(by, { month: 'short', day: 'numeric', ...year }), late: left > 0 && days < 1, week: days < 7 ? null : Math.ceil(left / days * 7 / 300) * 300 };
+}
+// The short version on a journey's card.
+export const dueLine = (p) => (!p || p.left <= 0 ? '' : p.late ? 'Target date passed' : p.week ? fmtLen(p.week) + ' a week to finish by ' + p.by : fmtLen(p.left) + ' left by ' + p.by);
