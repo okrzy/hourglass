@@ -9,8 +9,10 @@
 //   since  when the current stretch started, empty when stopped
 //   start  when the whole session started
 //   stop   when it ended
+//   had    seconds already on the saved session when you pressed Keep going, and
+//   again  when that was. Only the time after that gets added.
 //   extra  seconds past the planned end, set when you press Stop. Empty means still counting.
-import { state, put, del, settings, setSetting, subscribe, sync, now as clock, upToDate, onlyIf } from './store.js';
+import { state, put, del, settings, setSetting, subscribe, sync, toast, now as clock, upToDate, onlyIf } from './store.js';
 import { uuid, fmtTimer } from './util.js';
 import { chime, notify } from './alerts.js';
 import { MAX_EXTRA_HOURS } from './config.js';
@@ -60,16 +62,38 @@ export function pause() { const d = timer(); if (d && d.phase === 'run') set({ .
 export function resume() { const d = timer(); if (d) set({ ...d, phase: 'run', since: clock() }); }
 export function end() { const d = timer(); if (d) set({ ...d, phase: 'review', acc: elapsed(d), since: null, stop: clock() }); }
 export const clear = () => set(null);
-// While extra time counts the session is already saved, so a new pick goes on it too.
-export const choose = (patch) => { const d = timer(); if (!d) return; const next = { ...d, ...patch }; if (d.phase === 'done' && state.sessions.some((s) => s.id === d.sid)) saveSession(next); set(next); };
+// ---- the saved session. Once it exists it is the truth, because you can edit it on the day
+// page while the timer still goes. The timer only ever adds to it.
+const saved = (d) => state.sessions.find((s) => s.id === d.sid);
+const tags = (s) => ({ journey_id: s.journey_id, sub: s.sub_journey_id, task: s.task_id });
+export function choose(patch) {
+  const d = timer(); if (!d) return;
+  if (saved(d)) put('sessions', { id: d.sid, ...('sub' in patch && { sub_journey_id: patch.sub }), ...('task' in patch && { task_id: patch.task }) });
+  set({ ...d, ...patch });
+}
+// The saved part was deleted, so only the time since Keep going is left.
+const forget = (d) => ({ ...d, acc: Math.max(0, d.acc - d.had), plan: d.plan ? d.plan - d.had : 0, start: d.again, had: null, saved: false });
+// Runs after you edit or delete a session by hand, so its timer doesn't disagree with it.
+export function follow(id) {
+  const d = timer(); if (!d || d.kind !== 'focus' || d.sid !== id) return;
+  const s = saved(d);
+  if (d.phase === 'done') { if (s) set({ ...d, ...tags(s), acc: s.seconds, start: Date.parse(s.started_at) }); else clear(); return; }
+  if (d.had == null) return;
+  if (!s) { set(forget(d)); return; }
+  const more = s.seconds - d.had;
+  set({ ...d, ...tags(s), had: s.seconds, acc: d.acc + more, plan: d.plan ? d.plan + more : 0, start: Date.parse(s.started_at) });
+}
 
 function saveSession(d) {
-  const old = state.sessions.find((s) => s.id === d.sid);
-  const seconds = Math.min(86400, Math.round(d.acc));
-  const stop = Math.max(d.stop, d.start + seconds * 1000);
+  const old = saved(d);
+  if (d.had != null && !old) d = forget(d);
+  const start = old && d.had != null ? Date.parse(old.started_at) : d.start;
+  const seconds = Math.min(86400, Math.round(old && d.had != null ? old.seconds + d.acc - d.had : d.acc));
+  const stop = Math.max(d.stop, start + seconds * 1000), times = { ended_at: new Date(stop).toISOString(), seconds };
+  if (old && d.had != null) { put('sessions', { id: d.sid, ...times }); return; }
   // Something deleted while the timer ran can't be tagged anymore. The time still counts.
   const has = (t, id) => (id && (!state.loaded || state[t].some((r) => r.id === id)) ? id : null);
-  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: has('sub_journeys', d.sub), task_id: has('tasks', d.task), started_at: new Date(d.start).toISOString(), ended_at: new Date(stop).toISOString(), seconds, note: old ? old.note : d.note || '', created_at: old ? old.created_at : new Date().toISOString() });
+  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: has('sub_journeys', d.sub), task_id: has('tasks', d.task), started_at: new Date(start).toISOString(), ...times, note: old ? old.note : d.note || '', created_at: old ? old.created_at : new Date().toISOString() });
 }
 
 let asking = null, asked = null;
@@ -77,8 +101,9 @@ let asking = null, asked = null;
 // so it is safe even if you never answer the "still working?" screen.
 export function check() {
   const d = timer();
-  if (!d || d.phase !== 'run') return;
+  if (!d) return;
   if (d.kind === 'focus' && !state.journeys.some((j) => j.id === d.journey_id)) { if (state.loaded) clear(); return; }
+  if (d.phase !== 'run') return;
   if (!d.plan || elapsed(d) < d.plan) return;
   const stop = d.since + (d.plan - d.acc) * 1000;
   // If this device was asleep, ask the database first. You may have ended this on another one.
@@ -88,7 +113,7 @@ export function check() {
     return;
   }
   const next = { ...d, phase: 'done', acc: d.plan, since: null, stop, saved: true, count: d.kind === 'focus' ? (d.count || 0) + 1 : d.count };
-  onlyIf(d, () => { if (d.kind === 'focus') saveSession(next); set(next); });
+  onlyIf(d, () => { if (d.kind === 'focus') saveSession(next); set(d.kind === 'focus' ? { ...next, ...tags(saved(next)), acc: saved(next).seconds } : next); });
 }
 
 // Rings once each time a timer runs out, on every device that has the app open.
@@ -109,7 +134,12 @@ function ring() {
 
 // ---- answers to "time's up"
 export function keepGoing() {
-  const d = timer();
+  let d = timer();
+  if (d.phase === 'done') {
+    const s = saved(d);
+    if (!s) { startFocus(d.journey_id, { sub: d.sub, task: d.task }); return; } // deleted on another device
+    d = { ...d, ...tags(s), acc: s.seconds, had: s.seconds, again: clock(), start: Date.parse(s.started_at) };
+  }
   const left = d.phase === 'review' && d.plan && d.acc < d.plan;
   set({ ...d, phase: 'run', since: clock(), stop: null, extra: null, plan: !d.plan ? 0 : left ? d.plan : Math.round(d.acc) + focusLength(d.journey_id) * 60 });
 }
@@ -122,9 +152,13 @@ export function countExtra(minutes) {
 }
 // The end never goes past right now. If it would, the start moves earlier instead.
 function addTime(sec) {
-  const d = timer(), acc = d.acc + sec, stop = Math.min(clock(), d.stop + sec * 1000);
-  const next = { ...d, extra: 0, acc, plan: d.plan ? Math.max(d.plan, acc) : 0, stop, start: Math.min(d.start, stop - acc * 1000) };
-  saveSession(next); set(next);
+  const d = timer(), s = saved(d);
+  if (!s) { clear(); toast('That session was deleted, so there was nothing to add to.'); return; }
+  // If you already moved the end later by hand, that part of the extra time is on there.
+  const end = Date.parse(s.ended_at), add = Math.max(0, Math.round(sec - Math.max(0, end - d.stop) / 1000));
+  const seconds = Math.min(86400, s.seconds + add), stop = Math.max(end, Math.min(clock(), end + add * 1000)), start = Math.min(Date.parse(s.started_at), stop - seconds * 1000);
+  if (add) put('sessions', { id: d.sid, seconds, started_at: new Date(start).toISOString(), ended_at: new Date(stop).toISOString() });
+  set({ ...d, ...tags(s), extra: 0, acc: seconds, plan: d.plan ? Math.max(d.plan, seconds) : 0, stop, start });
 }
 // The note on the end screen. It goes on the session once that's saved, and waits with the timer until then.
 export const noteOf = (d) => { const s = state.sessions.find((x) => x.id === d.sid); return (s ? s.note : d.note) || ''; };

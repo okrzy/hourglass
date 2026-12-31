@@ -49,16 +49,29 @@ export function toast(text) {
 }
 
 // ---- a save file on the device (IndexedDB), one entry per table
-const db = new Promise((res, rej) => {
-  const r = indexedDB.open('hourglass', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('kv');
-  r.onsuccess = () => res(r.result);
-  r.onerror = () => rej(r.error);
-});
-db.catch(() => {});
-const kv = async (mode, f) => {
-  const tx = (await db).transaction('kv', mode), out = f(tx.objectStore('kv'));
-  return new Promise((res, rej) => { tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error); });
+const openFile = () => {
+  const p = new Promise((res, rej) => {
+    const r = indexedDB.open('hourglass', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => { r.result.onclose = () => { if (db === p) db = null; }; res(r.result); };
+    r.onerror = () => rej(r.error);
+  });
+  p.catch(() => {});
+  return p;
+};
+let db = openFile();
+// Phones can cut the app off from its save file while it's in the background. When something
+// fails, this opens the file again and gives it one more try.
+const kv = async (mode, f, again = true) => {
+  const mine = (db = db || openFile());
+  try {
+    const tx = (await mine).transaction('kv', mode), out = f(tx.objectStore('kv'));
+    return await new Promise((res, rej) => { tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error); });
+  } catch (error) {
+    if (!again) throw error;
+    if (db === mine) { mine.then((d) => d.close()).catch(() => {}); db = null; }
+    return kv(mode, f, false);
+  }
 };
 // Sessions are saved in one piece per month. Finishing a session rewrites that month
 // and leaves the rest of your history alone.
@@ -72,7 +85,13 @@ const loadLocal = async (id) => {
 };
 // Unsent changes are written immediately. The tables can wait for a quiet moment,
 // because anything missing from them gets rebuilt from the outbox.
-const saveOutbox = () => { const id = state.user.id; kv('readwrite', (s) => s.put(outbox, id + '/outbox')).catch(() => {}); };
+const saveOutbox = () => {
+  const id = state.user.id, mine = () => state.user && state.user.id === id;
+  kv('readwrite', (s) => { if (mine()) s.put(outbox, id + '/outbox'); }).catch((e) => {
+    console.error("Couldn't save on this device", e);
+    if (mine() && outbox.length && !state.online) toast("This device couldn't save that. Keep the app open until you're back online.");
+  });
+};
 let onDisk = {}, pieces = new Map(), saving = null;
 function saveTables() {
   clearTimeout(saving); saving = null;
@@ -91,7 +110,11 @@ function saveTables() {
     changes.forEach(([m, rows]) => (rows ? s.put(rows, id + '/sessions/' + m) : s.delete(id + '/sessions/' + m)));
     if (changes.length) s.delete(id + '/sessions'); // where an older version kept them
     s.put(meta, id + '/meta');
-  }).catch(() => {});
+  }).catch(() => { // still not saved, so include these next time
+    if (!state.user || state.user.id !== id) return;
+    dirty.forEach((t) => { delete onDisk[t]; });
+    changes.forEach(([m]) => pieces.set(m, []));
+  });
   dirty.forEach((t) => { onDisk[t] = state[t]; });
 }
 const saveSoon = () => { if (!saving) saving = setTimeout(saveTables, 400); };

@@ -1,7 +1,7 @@
 // The main screens: Today, Habits, a single day, To do and Analytics.
 import { html, useState, useEffect, useRef, useMemo } from '../vendor/preact.js';
 import { state, put, del, waiting } from './store.js';
-import { timer, startFocus, busy } from './timer.js';
+import { timer, startFocus, busy, follow, unanswered } from './timer.js';
 import { useWidth, useDesk, Icon, Flame, Round, Back, Sheet, Confirm, StartRing, colorOf, ink, go, swap, smooth, parse } from './ui.js';
 import { buckets, LineChart, BarChart } from './chart.js';
 import { COLORS } from './config.js';
@@ -122,8 +122,9 @@ function SessionRow({ s, day, open, setOpen, fresh }) {
       else if (B > Date.now() + 60000) bad = "That ends in the future.";
     }
   }
-  const save = () => { if (bad) return; put('sessions', { ...s, journey_id: f.j, sub_journey_id: f.j === s.journey_id ? s.sub_journey_id : null, task_id: f.j === s.journey_id ? s.task_id : null, note: f.note.trim(), started_at: A.toISOString(), ended_at: B.toISOString(), seconds: sec }); setOpen(null); };
+  const save = () => { if (bad) return; put('sessions', { ...s, journey_id: f.j, sub_journey_id: f.j === s.journey_id ? s.sub_journey_id : null, task_id: f.j === s.journey_id ? s.task_id : null, note: f.note.trim(), started_at: A.toISOString(), ended_at: B.toISOString(), seconds: sec }); follow(s.id); setOpen(null); };
   const task = state.tasks.find((t) => t.id === s.task_id), sub = state.sub_journeys.find((x) => x.id === s.sub_journey_id);
+  const d = timer(), counting = d && d.sid === s.id && unanswered(d) > 0;
   const more = [sub && sub.name, task && task.title, s.note].filter(Boolean).join(', ');
   return html`<div class="card" ref=${box} style=${open ? { borderColor: ink(j) } : {}}><button type="button" class="sess" aria-expanded=${open ? 'true' : 'false'} onClick=${() => setOpen(open ? null : s.id)}><span class="swatch" style=${{ background: ink(j) }} /><span style="flex:1;min-width:0"><span style="display:block;font-size:16px;line-height:22px;font-weight:500">${j ? j.name : ''}</span><span class="mute small" style="display:block">${fmtClock(A)} to ${fmtClock(B)}</span>${more && !open && html`<span class="mute small" style="display:block;overflow-wrap:anywhere">${more}</span>`}</span><b>${bad ? '...' : fmtLen(sec)}</b><span class="mute" style=${{ transform: open ? 'rotate(180deg)' : 'none' }}><${Icon} n="down" s=${18} w=${2.4} /></span></button>
     ${open && f && html`<div class="editor"><div class="two"><label class="field">Started<input type="time" value=${f.a} onInput=${(e) => set({ ...f, a: e.target.value })} /></label><label class="field">Ended<input type="time" value=${f.b} onInput=${(e) => set({ ...f, b: e.target.value })} /></label></div>
@@ -131,7 +132,7 @@ function SessionRow({ s, day, open, setOpen, fresh }) {
       <label class="field">Note<textarea rows="2" maxlength="2000" placeholder="What did you get done?" value=${f.note} onInput=${(e) => set({ ...f, note: e.target.value })} /></label>
       ${bad && html`<span class="error" role="alert">${bad}</span>`}
       <div class="two"><button type="button" class="btn quiet" style="min-height:48px;color:var(--redtext)" onClick=${() => (fresh ? setOpen(null) : setAsk(true))}>${fresh ? 'Cancel' : 'Delete'}</button><button type="button" class="btn" style=${{ minHeight: '48px', background: ink(j) }} disabled=${!!bad} onClick=${save}>Save</button></div></div>`}
-    ${ask && html`<${Confirm} title="Delete this session?" text=${fmtLen(s.seconds) + ' will come off your ' + (jOf(s.journey_id) || {}).name + " total. You can't undo this."} yes="Delete" onNo=${() => setAsk(false)} onYes=${() => { setAsk(false); setOpen(null); del('sessions', s.id); }} />`}</div>`;
+    ${ask && html`<${Confirm} title="Delete this session?" text=${fmtLen(s.seconds) + ' will come off your ' + (jOf(s.journey_id) || {}).name + " total." + (counting ? ' The extra time counting for it stops too.' : '') + " You can't undo this."} yes="Delete" onNo=${() => setAsk(false)} onYes=${() => { setAsk(false); setOpen(null); del('sessions', s.id); follow(s.id); }} />`}</div>`;
 }
 
 export function Day({ day }) {

@@ -7,29 +7,37 @@ const FILES = ['./', 'app.css', 'manifest.webmanifest', 'vendor/preact.js', 'ven
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-500-normal.woff2', 'fonts/inter-latin-600-normal.woff2', 'fonts/nunito-latin-800-normal.woff2',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
-self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('install', (e) => e.waitUntil(update().then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 const version = async (r) => r.headers.get('etag') || r.clone().text();
+// Gets every file, then saves them all or none, so you never end up with half an update.
+async function update(front) {
+  const cache = await caches.open(CACHE);
+  const fresh = await Promise.all(FILES.map((f) => (f === './' && front ? front : fetch(f, { cache: 'no-cache' }))));
+  if (fresh.some((r) => !r.ok)) throw new Error('A file is missing');
+  // GitHub stamps all files within a second or two of each other. A bigger gap means some are
+  // still from the last version. Nothing gets saved and the next time you open the app it tries again.
+  const stamps = fresh.map((r) => Date.parse(r.headers.get('last-modified'))).filter((t) => t);
+  if (Math.max(...stamps) - Math.min(...stamps) > 20000) throw new Error('The site is halfway through an update');
+  const old = await Promise.all(FILES.map((f) => cache.match(f)));
+  const diff = [];
+  for (let i = 0; i < FILES.length; i++) if (!old[i] || (await version(old[i])) !== (await version(fresh[i]))) diff.push(i);
+  const stamp = fresh[0].headers.get('last-modified');
+  await Promise.all(diff.map((i) => cache.put(FILES[i], fresh[i])));
+  await cache.put('last-check', new Response(JSON.stringify({ stamp, full: Date.now() })));
+  if (diff.length && old[0]) (await self.clients.matchAll({ includeUncontrolled: true })).forEach((c) => c.postMessage('updated'));
+}
 let checked = 0;
 async function refresh() {
   if (Date.now() - checked < 60000) return;
   checked = Date.now();
-  const cache = await caches.open(CACHE);
-  // First look at one file. GitHub stamps every file with the time of the last upload, so if
-  // the stamp is the same nothing changed. Once a day it checks every file anyway, to be sure.
+  // First look at one file. If its stamp is the same nothing changed. Once a day it checks
+  // every file anyway, to be sure.
   const front = await fetch('./', { cache: 'no-cache' }), stamp = front.headers.get('last-modified');
-  const note = await cache.match('last-check'), last = note ? await note.json() : {};
+  const note = await (await caches.open(CACHE)).match('last-check'), last = note ? await note.json() : {};
   if (!front.ok || (stamp && stamp === last.stamp && Date.now() - last.full < 86400000)) return;
-  // Get every file before saving any. If one fails, change nothing, so you never end up with half an update.
-  const fresh = await Promise.all(FILES.map((f) => (f === './' ? front : fetch(f, { cache: 'no-cache' }))));
-  if (fresh.some((r) => !r.ok)) return;
-  const old = await Promise.all(FILES.map((f) => cache.match(f)));
-  const diff = [];
-  for (let i = 0; i < FILES.length; i++) if (!old[i] || (await version(old[i])) !== (await version(fresh[i]))) diff.push(i);
-  await Promise.all(diff.map((i) => cache.put(FILES[i], fresh[i])));
-  await cache.put('last-check', new Response(JSON.stringify({ stamp, full: Date.now() })));
-  if (diff.length) (await self.clients.matchAll()).forEach((c) => c.postMessage('updated'));
+  await update(front);
 }
 
 self.addEventListener('fetch', (e) => {

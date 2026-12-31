@@ -173,7 +173,7 @@ export function JourneyPage({ id }) {
       <div style="display:flex;gap:8px"><label class="field" style="flex:1"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">New sub journey</span><input type="text" maxlength="60" placeholder="Practice questions" value=${name} onInput=${(e) => setName(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } }} /></label><button type="button" class="btn quiet" style="width:76px;min-height:52px;border-radius:16px" onClick=${addSub}>Add</button></div></div>
     <button type="submit" class="btn" style=${{ background: tint, minHeight: '60px' }} disabled=${!f.name.trim() || badLen}>${old ? 'Save' : 'Create journey'}</button>
     ${old && html`<button type="button" class="btn text" onClick=${() => setAsk(true)}>Delete journey</button>`}
-    ${ask && html`<${Confirm} title=${'Delete ' + old.name + '?'} text=${sum ? 'This also deletes all ' + fmtLen(sum) + " of its sessions. You can't undo this." : "You can't undo this."} yes="Delete" onNo=${() => setAsk(false)} onYes=${() => { T.setLength(id, null); del('journeys', id); back('/'); }} />`}</form>`;
+    ${ask && html`<${Confirm} title=${'Delete ' + old.name + '?'} text=${sum ? 'This also deletes all ' + fmtLen(sum) + " of its sessions. You can't undo this." : "You can't undo this."} yes="Delete" onNo=${() => setAsk(false)} onYes=${() => { const d = T.timer(); if (d && d.kind === 'focus' && d.journey_id === id) T.clear(); T.setLength(id, null); del('journeys', id); back('/'); }} />`}</form>`;
 }
 
 // ---------------------------------------------------------------- Add or edit a task
