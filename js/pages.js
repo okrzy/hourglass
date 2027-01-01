@@ -5,7 +5,7 @@ import { timer, startFocus, busy, follow, unanswered } from './timer.js';
 import { useWidth, useDesk, Icon, Flame, Round, Back, Sheet, Confirm, StartRing, colorOf, ink, go, swap, smooth, parse } from './ui.js';
 import { buckets, LineChart, BarChart } from './chart.js';
 import { COLORS } from './config.js';
-import { uuid, today, monday, addDays, dayKey, fromKey, daySeconds, weekSeconds, totals, split, dayRows, streak, heatLevel, level, dayOf, fmtLen, fmtBig, fmtClock, fmtDate, fmtHours, pad, pace, dueLine } from './util.js';
+import { uuid, today, monday, addDays, dayKey, fromKey, daySeconds, weekSeconds, totals, split, dayRows, streak, heatLevel, level, dayOf, fmtLen, fmtBig, fmtClock, fmtDate, fmtHours, pad, pace, dueLine, hhmm, clockOf, typedTimes, offsetAt } from './util.js';
 
 export const journeys = () => [...state.journeys].sort((a, b) => a.position - b.position || (a.created_at < b.created_at ? -1 : 1));
 const jOf = (id) => state.journeys.find((j) => j.id === id);
@@ -100,21 +100,19 @@ export function Habits() {
 }
 
 // ---------------------------------------------------------------- One day
-const hhmm = (d) => pad(new Date(d).getHours()) + ':' + pad(new Date(d).getMinutes());
 const at = (key, t) => { const [h, m] = t.split(':').map(Number), d = fromKey(key); d.setHours(h, m, 0, 0); return d; };
 
 function SessionRow({ s, day, open, setOpen, fresh }) {
   const [f, set] = useState(null), [ask, setAsk] = useState(false), box = useRef(null);
-  useEffect(() => { set(open ? { a: hhmm(s.started_at), b: hhmm(s.ended_at), j: s.journey_id, note: s.note || '' } : null); if (open && box.current) box.current.scrollIntoView({ block: 'nearest' }); }, [open]);
+  useEffect(() => { set(open ? { a: hhmm(clockOf(s, s.started_at)), b: hhmm(clockOf(s, s.ended_at)), j: s.journey_id, note: s.note || '' } : null); if (open && box.current) box.current.scrollIntoView({ block: 'nearest' }); }, [open]);
   const j = jOf(f ? f.j : s.journey_id);
   let A = new Date(s.started_at), B = new Date(s.ended_at), sec = s.seconds, bad = '';
-  const moved = f && (fresh || f.a !== hhmm(A) || f.b !== hhmm(B));
+  const moved = f && (fresh || f.a !== hhmm(clockOf(s, A)) || f.b !== hhmm(clockOf(s, B)));
   if (moved) {
     if (!f.a || !f.b) bad = 'Fill in both times.';
     else {
       const pause = Math.max(0, (B - A) / 1000 - s.seconds);
-      A = at(day, f.a); B = at(day, f.b);
-      if (B < A) B = addDays(B, 1); // went past midnight
+      [A, B] = typedTimes(s, day, f.a, f.b);
       const len = (B - A) / 1000;
       sec = Math.round(len > pause ? len - pause : len);
       if (len === 0) bad = 'The start and end are the same time.';
@@ -122,11 +120,11 @@ function SessionRow({ s, day, open, setOpen, fresh }) {
       else if (B > Date.now() + 60000) bad = "That ends in the future.";
     }
   }
-  const save = () => { if (bad) return; put('sessions', { ...s, journey_id: f.j, sub_journey_id: f.j === s.journey_id ? s.sub_journey_id : null, task_id: f.j === s.journey_id ? s.task_id : null, note: f.note.trim(), started_at: A.toISOString(), ended_at: B.toISOString(), seconds: sec }); follow(s.id); setOpen(null); };
+  const save = () => { if (bad) return; put('sessions', { ...s, journey_id: f.j, sub_journey_id: f.j === s.journey_id ? s.sub_journey_id : null, task_id: f.j === s.journey_id ? s.task_id : null, note: f.note.trim(), started_at: A.toISOString(), ended_at: B.toISOString(), seconds: sec, ...(fresh && { utc_offset: offsetAt(A) }) }); follow(s.id); setOpen(null); };
   const task = state.tasks.find((t) => t.id === s.task_id), sub = state.sub_journeys.find((x) => x.id === s.sub_journey_id);
   const d = timer(), counting = d && d.sid === s.id && unanswered(d) > 0;
   const more = [sub && sub.name, task && task.title, s.note].filter(Boolean).join(', ');
-  return html`<div class="card" ref=${box} style=${open ? { borderColor: ink(j) } : {}}><button type="button" class="sess" aria-expanded=${open ? 'true' : 'false'} onClick=${() => setOpen(open ? null : s.id)}><span class="swatch" style=${{ background: ink(j) }} /><span style="flex:1;min-width:0"><span style="display:block;font-size:16px;line-height:22px;font-weight:500">${j ? j.name : ''}</span><span class="mute small" style="display:block">${fmtClock(A)} to ${fmtClock(B)}</span>${more && !open && html`<span class="mute small" style="display:block;overflow-wrap:anywhere">${more}</span>`}</span><b>${bad ? '...' : fmtLen(sec)}</b><span class="mute" style=${{ transform: open ? 'rotate(180deg)' : 'none' }}><${Icon} n="down" s=${18} w=${2.4} /></span></button>
+  return html`<div class="card" ref=${box} style=${open ? { borderColor: ink(j) } : {}}><button type="button" class="sess" aria-expanded=${open ? 'true' : 'false'} onClick=${() => setOpen(open ? null : s.id)}><span class="swatch" style=${{ background: ink(j) }} /><span style="flex:1;min-width:0"><span style="display:block;font-size:16px;line-height:22px;font-weight:500">${j ? j.name : ''}</span><span class="mute small" style="display:block">${fmtClock(clockOf(s, A))} to ${fmtClock(clockOf(s, B))}</span>${more && !open && html`<span class="mute small" style="display:block;overflow-wrap:anywhere">${more}</span>`}</span><b>${bad ? '...' : fmtLen(sec)}</b><span class="mute" style=${{ transform: open ? 'rotate(180deg)' : 'none' }}><${Icon} n="down" s=${18} w=${2.4} /></span></button>
     ${open && f && html`<div class="editor"><div class="two"><label class="field">Started<input type="time" value=${f.a} onInput=${(e) => set({ ...f, a: e.target.value })} /></label><label class="field">Ended<input type="time" value=${f.b} onInput=${(e) => set({ ...f, b: e.target.value })} /></label></div>
       <div class="two" role="group" aria-label="Journey">${journeys().map((x) => html`<button type="button" class="pick" key=${x.id} aria-pressed=${f.j === x.id ? 'true' : 'false'} style=${f.j === x.id ? { borderColor: ink(x) } : {}} onClick=${() => set({ ...f, j: x.id })}><${Icon} n=${x.icon} s=${18} />${x.name}</button>`)}</div>
       <label class="field">Note<textarea rows="2" maxlength="2000" placeholder="What did you get done?" value=${f.note} onInput=${(e) => set({ ...f, note: e.target.value })} /></label>
@@ -144,7 +142,7 @@ export function Day({ day }) {
   const add = () => {
     const isNow = day === dayKey(new Date()), end = isNow ? new Date(Math.floor(Date.now() / 60000) * 60000) : at(day, '12:25');
     const begin = new Date(Math.max(+fromKey(day), end - 1500000)), id = uuid();
-    setFresh({ id, journey_id: journeys()[0].id, sub_journey_id: null, task_id: null, started_at: begin.toISOString(), ended_at: end.toISOString(), seconds: (end - begin) / 1000, note: '', created_at: new Date().toISOString() });
+    setFresh({ id, journey_id: journeys()[0].id, sub_journey_id: null, task_id: null, started_at: begin.toISOString(), ended_at: end.toISOString(), seconds: (end - begin) / 1000, utc_offset: offsetAt(begin), note: '', created_at: new Date().toISOString() });
     setOpen(id);
   };
   const total = daySeconds(state.sessions, day);
@@ -219,5 +217,5 @@ export function Analytics() {
     <div class="tabs">${['Time', 'Trend', 'Sessions'].map((t) => html`<button type="button" key=${t} class=${v.tab === t ? 'on' : ''} aria-pressed=${v.tab === t ? 'true' : 'false'} style=${v.tab === t ? { borderColor: color } : {}} onClick=${() => set({ tab: t })}>${t}</button>`)}</div>
     ${v.tab === 'Time' && html`<h2>${b.title}</h2>${nav}<div class="card" style="padding:8px 10px 6px 12px"><${LineChart} b=${b} color=${color} id=${v.range + v.off + jid} /></div><h2>${v.range} summary</h2><div class="sums"><${Sum} n=${fmtBig(total)} t="Total" c="#9CC2FF" />${day ? html`<${Sum} n=${b.count} t=${b.count === 1 ? 'Session' : 'Sessions'} c="#8FD6A8" /><${Sum} n=${fmtBig(b.longest)} t="Longest" c="#F3B65F" />` : html`<${Sum} n=${fmtBig(avg)} t=${'Per ' + per} c="#8FD6A8" /><${Sum} n=${fmtBig(peak)} t="Peak" c="#F3B65F" />`}</div><${Went} key=${v.range + v.off + jid} b=${b} j=${j} setWho=${(who) => set({ who })} />`}
     ${v.tab === 'Trend' && html`<div class="row"><h2>Focus trend</h2><span style=${{ fontWeight: 600, color }}>${known.length ? b.names[sel] + ', ' + fmtBig(known[sel]) : ''}</span></div>${nav}<div class="card" style="padding:16px 16px 12px"><div class="row" style="margin-bottom:14px"><div><span class="mute" style="font-size:14px">Total</span><b style="display:block;font:800 28px/34px var(--head)">${fmtBig(total)}</b></div><div><span class="mute" style="font-size:14px">${day ? 'Longest session' : 'Average per ' + per}</span><b style="display:block;font:800 28px/34px var(--head)">${fmtBig(day ? b.longest : avg)}</b></div></div><${BarChart} b=${b} color=${color} pick=${sel} setPick=${setPick} /></div>`}
-    ${v.tab === 'Sessions' && (list.length ? html`<div class="card" style="padding:4px 4px">${list.slice(0, show).map((s) => { const x = jOf(s.journey_id), k = dayOf(s); return html`<button type="button" class="sess" style="min-height:60px" key=${s.id} onClick=${() => go('/day/' + k + '?s=' + s.id)}><span class="swatch" style=${{ background: ink(x) }} /><span style="flex:1;min-width:0"><span style="display:block">${x ? x.name : ''}</span><span class="mute small">${fmtDate(s.started_at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtClock(s.started_at)}</span></span><b style="font-size:16px">${fmtLen(s.seconds)}</b></button>`; })}</div>${list.length > show && html`<button type="button" class="btn quiet" onClick=${() => setShow(show + 80)}>Show more</button>`}` : html`<p class="mute">No sessions yet. Start a timer and they show up here.</p>`)}</div>`;
+    ${v.tab === 'Sessions' && (list.length ? html`<div class="card" style="padding:4px 4px">${list.slice(0, show).map((s) => { const x = jOf(s.journey_id), k = dayOf(s); return html`<button type="button" class="sess" style="min-height:60px" key=${s.id} onClick=${() => go('/day/' + k + '?s=' + s.id)}><span class="swatch" style=${{ background: ink(x) }} /><span style="flex:1;min-width:0"><span style="display:block">${x ? x.name : ''}</span><span class="mute small">${fmtDate(clockOf(s, s.started_at), { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtClock(clockOf(s, s.started_at))}</span></span><b style="font-size:16px">${fmtLen(s.seconds)}</b></button>`; })}</div>${list.length > show && html`<button type="button" class="btn quiet" onClick=${() => setShow(show + 80)}>Show more</button>`}` : html`<p class="mute">No sessions yet. Start a timer and they show up here.</p>`)}</div>`;
 }

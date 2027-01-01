@@ -15,6 +15,32 @@ const formats = new Map();
 export const fmtDate = (d, o) => { const k = JSON.stringify(o); let f = formats.get(k); if (!f) formats.set(k, (f = new Intl.DateTimeFormat('en-US', o))); return f.format(new Date(d)); };
 export const fmtClock = (d) => fmtDate(d, { hour: 'numeric', minute: '2-digit' });
 
+// Sessions remember how far the clock was from UTC where they happened ("utc_offset", in minutes),
+// so a late night session stays on its own day when you travel. Sessions from before that was
+// added don't have it. They follow whatever time zone the device is in, like they always did.
+export const offsetAt = (t) => -new Date(t).getTimezoneOffset();
+const elsewhere = (s) => s.utc_offset != null && s.utc_offset !== offsetAt(s.started_at);
+// A date whose hours and minutes read like the clock did where the session happened.
+export function clockOf(s, t) {
+  if (!elsewhere(s)) return new Date(t);
+  const d = new Date(+new Date(t) + s.utc_offset * 60000);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds());
+}
+export const hhmm = (d) => pad(new Date(d).getHours()) + ':' + pad(new Date(d).getMinutes());
+// Turns typed times, like 23:30, back into real moments for a session on this day. When clocks go
+// back, an hour happens twice, so it picks the one closest to where that time was before.
+export function typedTimes(s, day, a, b) {
+  const away = elsewhere(s), moments = (key, t, old) => {
+    const [h, m] = t.split(':').map(Number), d = fromKey(key);
+    if (away) return [new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), h, m) - s.utc_offset * 60000)];
+    d.setHours(h, m, 0, 0);
+    const again = new Date(+d + 3600000), was = hhmm(old).split(':').map(Number), guess = +new Date(old) + ((h - was[0]) * 60 + m - was[1]) * 60000;
+    return hhmm(again) === hhmm(d) ? [d, again].sort((x, y) => Math.abs(x - guess) - Math.abs(y - guess)) : [d];
+  };
+  const A = moments(day, a, s.started_at)[0], ends = moments(day, b, s.ended_at);
+  return [A, ends.find((x) => x >= A) || moments(dayKey(addDays(fromKey(day), 1)), b, s.ended_at)[0]]; // or it went past midnight
+}
+
 // The local day a session belongs to. Same answer as dayKey, but built for doing
 // thousands at once: the time zone and the text for each day are only worked out once.
 const DAY = 86400000, zones = new Map(), names = new Map(), known = new WeakMap();
@@ -26,7 +52,7 @@ function zone(ms) {
 export function dayOf(s) {
   let k = known.get(s);
   if (k) return k;
-  const ms = Date.parse(s.started_at), n = Math.floor((ms - zone(ms) * 60000) / DAY);
+  const ms = Date.parse(s.started_at), n = Math.floor((ms + (s.utc_offset != null ? s.utc_offset : -zone(ms)) * 60000) / DAY);
   k = names.get(n);
   if (!k) names.set(n, (k = new Date(n * DAY).toISOString().slice(0, 10)));
   known.set(s, k);

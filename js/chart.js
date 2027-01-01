@@ -1,7 +1,7 @@
 // Numbers and pictures for Analytics, plus the week chart on the desktop home page.
 import { html, useState, useEffect } from '../vendor/preact.js';
 import { useWidth, smooth } from './ui.js';
-import { today, monday, addDays, dayKey, daySeconds, fmtDate, fmtBig, totals, fromKey, dayRows } from './util.js';
+import { today, monday, addDays, dayKey, daySeconds, fmtDate, fmtBig, totals, fromKey, dayRows, clockOf } from './util.js';
 
 const HOURS = ['12a', '3a', '6a', '9a', '12p', '3p', '6p', '9p'];
 const short = { month: 'short', day: 'numeric' };
@@ -15,7 +15,7 @@ export function buckets(sessions, range, off, jid) {
   if (range === 'Day') {
     const d = addDays(now, off), key = dayKey(d), vals = HOURS.map(() => 0), hour = new Date().getHours();
     let longest = 0, count = 0;
-    for (const s of dayRows(sessions, key)) if (!jid || s.journey_id === jid) { vals[Math.floor(new Date(s.started_at).getHours() / 3)] += s.seconds; longest = Math.max(longest, s.seconds); count++; }
+    for (const s of dayRows(sessions, key)) if (!jid || s.journey_id === jid) { vals[Math.floor(clockOf(s, s.started_at).getHours() / 3)] += s.seconds; longest = Math.max(longest, s.seconds); count++; }
     return { from: key, to: key, title: off ? 'Sessions this day' : 'Sessions today', period: fmtDate(d, { weekday: 'short', ...short }), labels: HOURS, names: HOURS, vals: vals.map((v, i) => (!off && i * 3 > hour ? null : v)), prev: before(d), longest, count };
   }
   if (range === 'Week') {

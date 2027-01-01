@@ -9,11 +9,12 @@
 //   since  when the current stretch started, empty when stopped
 //   start  when the whole session started
 //   stop   when it ended
+//   off    minutes from UTC where it started, so the session stays on that day when you travel
 //   had    seconds already on the saved session when you pressed Keep going, and
 //   again  when that was. Only the time after that gets added.
 //   extra  seconds past the planned end, set when you press Stop. Empty means still counting.
 import { state, put, del, settings, setSetting, subscribe, sync, toast, now as clock, upToDate, onlyIf } from './store.js';
-import { uuid, fmtTimer } from './util.js';
+import { uuid, fmtTimer, offsetAt } from './util.js';
 import { chime, notify } from './alerts.js';
 import { MAX_EXTRA_HOURS } from './config.js';
 
@@ -50,7 +51,7 @@ export const focusLength = (jid) => ownLength(jid) || settings().focus;
 
 export function startFocus(journey_id, extra = {}) {
   const old = timer(), now = clock();
-  set({ kind: 'focus', phase: 'run', sid: uuid(), journey_id, sub: null, task: null, plan: settings().noLimit && !ownLength(journey_id) ? 0 : focusLength(journey_id) * 60, acc: 0, since: now, start: now, stop: null, count: old ? old.count || 0 : 0, saved: false, ...extra });
+  set({ kind: 'focus', phase: 'run', sid: uuid(), journey_id, sub: null, task: null, plan: settings().noLimit && !ownLength(journey_id) ? 0 : focusLength(journey_id) * 60, acc: 0, since: now, start: now, off: offsetAt(now), stop: null, count: old ? old.count || 0 : 0, saved: false, ...extra });
 }
 export function startBreak() {
   const d = timer(), s = settings(), now = clock(), long = isLong(d);
@@ -93,7 +94,7 @@ function saveSession(d) {
   if (old && d.had != null) { put('sessions', { id: d.sid, ...times }); return; }
   // Something deleted while the timer ran can't be tagged anymore. The time still counts.
   const has = (t, id) => (id && (!state.loaded || state[t].some((r) => r.id === id)) ? id : null);
-  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: has('sub_journeys', d.sub), task_id: has('tasks', d.task), started_at: new Date(start).toISOString(), ...times, note: old ? old.note : d.note || '', created_at: old ? old.created_at : new Date().toISOString() });
+  put('sessions', { id: d.sid, journey_id: d.journey_id, sub_journey_id: has('sub_journeys', d.sub), task_id: has('tasks', d.task), started_at: new Date(start).toISOString(), ...times, utc_offset: old && old.utc_offset != null ? old.utc_offset : d.off != null ? d.off : offsetAt(start), note: old ? old.note : d.note || '', created_at: old ? old.created_at : new Date().toISOString() });
 }
 
 let asking = null, asked = null;

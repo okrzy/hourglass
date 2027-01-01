@@ -5,7 +5,7 @@ import * as T from './timer.js';
 import { useClock, Icon, Round, Back, Sheet, Confirm, Stepper, Switch, JOURNEY_ICONS, colorOf, ink, back, go, swap, parse } from './ui.js';
 import { journeys } from './pages.js';
 import { COLORS, QUICK_LENGTHS, MAX_LENGTH, MAX_EXTRA_HOURS } from './config.js';
-import { uuid, fmtLen, fmtTimer, fmtClock, fmtDate, fmtHours, level, finishDate, totals, pace } from './util.js';
+import { uuid, fmtLen, fmtTimer, fmtClock, fmtDate, fmtHours, level, finishDate, totals, pace, dayOf, dayKey } from './util.js';
 import { chime, unlockSound, keepAwake } from './alerts.js';
 
 const jOf = (id) => state.journeys.find((j) => j.id === id);
@@ -106,7 +106,7 @@ function Review({ d }) {
       ${over && d.extra == null && html`<span class="mute" style="font-size:14px;line-height:20px">Extra time ran past ${MAX_EXTRA_HOURS} hours, so none was added. If you did keep working, change the times below.</span>`}
       ${task && html`<label class="row" style="min-height:44px"><span style="overflow-wrap:anywhere">Finished "${task.title}"</span><${Switch} label=${'Finished ' + task.title} on=${!!task.done_at} set=${(on) => put('tasks', { id: task.id, done_at: on ? new Date().toISOString() : null })} /></label>`}
       ${note}
-      ${over && html`<button type="button" style=${{ color, minHeight: '44px', textAlign: 'left', margin: '-8px 0' }} onClick=${noted(() => { const k = new Date(d.start); T.clear(); swap('/day/' + k.getFullYear() + '-' + String(k.getMonth() + 1).padStart(2, '0') + '-' + String(k.getDate()).padStart(2, '0') + '?s=' + d.sid); })}>Edit start and end times</button>`}</div>
+      ${over && html`<button type="button" style=${{ color, minHeight: '44px', textAlign: 'left', margin: '-8px 0' }} onClick=${noted(() => { const s = state.sessions.find((x) => x.id === d.sid); T.clear(); swap('/day/' + (s ? dayOf(s) : dayKey(d.start)) + '?s=' + d.sid); })}>Edit start and end times</button>`}</div>
     <div class="col-gap" style="gap:12px">${over
       ? html`<button type="button" class="btn" style=${{ background: color }} onClick=${again}>${d.plan ? 'Keep going, ' + T.focusLength(d.journey_id) + ' more' : 'Keep going'}</button><div class="two"><button type="button" class="btn quiet" onClick=${noted(T.startBreak)}>${long ? s.longRest + ' min long break' : s.rest + ' min break'}</button><button type="button" class="btn quiet" onClick=${finish}>I'm done</button></div>`
       : html`<button type="button" class="btn" style=${{ background: color }} onClick=${finish}>Save session</button><button type="button" class="btn quiet" onClick=${again}>${left ? 'Keep going, ' + left + 'm left' : 'Keep going'}</button><button type="button" class="btn text" onClick=${() => setAsk(true)}>Throw it out</button>`}</div>

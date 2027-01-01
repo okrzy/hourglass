@@ -143,12 +143,20 @@ begin
   return found;
 end $$;
 
+-- The day a session belongs to: by the clock where it happened, or your current time zone if
+-- it's from before sessions remembered that.
+create or replace function private.day_of(at timestamptz, utc_offset int, zone text) returns date
+language sql stable set search_path = '' as $$
+  select case when $2 is null then (at at time zone zone)::date else ((at at time zone 'UTC') + $2 * interval '1 minute')::date end
+$$;
+
 -- Was there a session on this day? "also" is the day of a finished timer that isn't saved yet.
 drop function if exists private.did(uuid, date, text);
 create or replace function private.did(who uuid, d date, zone text, also date) returns boolean
 language sql stable set search_path = '' as $$
   select coalesce(d = also, false) or exists (select 1 from public.sessions s where s.user_id = who and s.seconds > 0
-    and s.started_at >= d::timestamp at time zone zone and s.started_at < (d + 1)::timestamp at time zone zone)
+    and s.started_at >= (d - 2)::timestamp at time zone 'UTC' and s.started_at < (d + 3)::timestamp at time zone 'UTC' -- a quick first cut
+    and private.day_of(s.started_at, s.utc_offset, zone) = d)
 $$;
 
 -- Runs every 15 seconds. For each person: is their timer done, and is a reminder due?
@@ -213,7 +221,7 @@ begin
       -- A timer that ran out with every device asleep gets saved when the app opens next.
       -- The time is already earned, so count it now.
       if tm ->> 'kind' = 'focus' and tm ->> 'phase' = 'run' and stop <= at_ms then
-        extra_day := (to_timestamp((tm ->> 'start')::numeric / 1000) at time zone zone)::date;
+        extra_day := private.day_of(to_timestamp((tm ->> 'start')::numeric / 1000), (tm ->> 'off')::int, zone);
         extra_journey := tm ->> 'journey_id';
         extra_seconds := (tm ->> 'plan')::numeric - coalesce((select s.seconds from public.sessions s where s.user_id = p.user_id and s.id::text = tm ->> 'sid'), 0);
       end if;
@@ -253,8 +261,8 @@ begin
           select j.name, j.weekly_minutes - (coalesce(sum(s.seconds), 0)
             + case when j.id::text = extra_journey and extra_day >= date_trunc('week', this_day::timestamp)::date then extra_seconds else 0 end) / 60.0 as short
           from public.journeys j left join public.sessions s on s.journey_id = j.id
-            and s.started_at >= date_trunc('week', this_day::timestamp) at time zone zone
-            and s.started_at < (this_day + 1)::timestamp at time zone zone
+            and s.started_at >= (date_trunc('week', this_day::timestamp) - interval '2 days') at time zone 'UTC'
+            and private.day_of(s.started_at, s.utc_offset, zone) between date_trunc('week', this_day::timestamp)::date and this_day
           where j.user_id = p.user_id and j.weekly_minutes > 0 group by j.id) y where y.short >= 1) z;
       if 'goal' = any (near) and short_count = 0 then near := array_remove(near, 'goal'); due := array_remove(due, 'goal'); end if;
       if cardinality(due) = 0 then continue; end if;

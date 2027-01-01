@@ -47,6 +47,7 @@ create table if not exists public.tasks (
 );
 
 -- seconds is focus time only, so pauses are not counted.
+-- utc_offset is how far the clock was from UTC where it happened, in minutes. Empty on older sessions.
 create table if not exists public.sessions (
   id             uuid primary key,
   user_id        uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -57,12 +58,15 @@ create table if not exists public.sessions (
   ended_at       timestamptz not null,
   seconds        integer not null check (seconds between 0 and 86400),
   note           text not null default '',
+  utc_offset     integer check (utc_offset between -900 and 900),
   created_at     timestamptz not null default now(),
   check (ended_at >= started_at),
   foreign key (journey_id, user_id) references public.journeys (id, user_id) on delete cascade,
   foreign key (sub_journey_id, user_id) references public.sub_journeys (id, user_id) on delete set null (sub_journey_id),
   foreign key (task_id, user_id) references public.tasks (id, user_id) on delete set null (task_id)
 );
+
+alter table public.sessions add column if not exists utc_offset integer check (utc_offset between -900 and 900);
 
 create index if not exists sessions_by_day on public.sessions (user_id, started_at);
 
